@@ -62,9 +62,14 @@ try:
         from agent.command_token_source import build_command_token_provider
         from agent.vertex_adapter import get_vertex_config
         from agent.bedrock_adapter import has_aws_credentials, _get_bedrock_runtime_client
-        from hermes_cli.copilot_auth import resolve_copilot_token
+        callbacks = []
+        try:
+            from hermes_cli.copilot_auth import resolve_copilot_token
+            callbacks.append(resolve_copilot_token)
+        except ImportError:
+            pass  # a provider plugin now; see the "plugin" operation
         for callback in (lambda: build_command_token_provider("must-not-execute", "office"),
-                         get_vertex_config, lambda: _get_bedrock_runtime_client("us-east-1"), resolve_copilot_token,
+                         get_vertex_config, lambda: _get_bedrock_runtime_client("us-east-1"), *callbacks,
                          lambda: auth.resolve_external_process_provider_credentials("copilot-acp"),
                          lambda: auxiliary_client._named_custom_api_key({"key_cmd": "must-not-execute"}, "office", "https://office.example.test")):
             try:
@@ -74,6 +79,42 @@ try:
             else:
                 raise AssertionError("Auxiliary credentials escaped guard")
         assert has_aws_credentials() is False
+        print(json.dumps({"ok": True}))
+    elif case.get("operation") == "plugin":
+        try:
+            import providers
+            from providers.base import ProviderProfile
+            ProviderProfile.resolve_api_key_secret
+        except (ImportError, AttributeError):
+            print(json.dumps({"skip": True}))
+            raise SystemExit
+        def minted(*args, **kwargs):
+            raise AssertionError("A provider plugin hook ran")
+        hooks = ("resolve_api_key_secret", "prepare_pool_entry", "seed_pool_credentials", "refresh_runtime_credentials")
+        # A plugin registered after the guard, under an alias, as the Copilot plugin does.
+        providers.register_provider(type("Minting", (ProviderProfile,), dict.fromkeys(hooks, minted))(
+            name="minting", aliases=("minting-alias",), env_vars=("MINTING_TOKEN",), base_url="https://minting.example.test/v1"))
+        providers.register_provider(type("Process", (ProviderProfile,), {"create_client": minted})(
+            name="process", auth_type="external_process", base_url="acp://process"))
+        providers.register_provider(ProviderProfile(name="static", env_vars=("STATIC_TOKEN",), base_url="https://static.example.test/v1"))
+        for name in ("minting", "minting-alias", "process"):
+            try:
+                resolve(requested=name)
+            except auth.AuthError as error:
+                assert "not supported" in error.notch_message, error
+            else:
+                raise AssertionError("A minting plugin escaped the guard")
+        assert auth.resolve_api_key_provider_credentials("minting")["api_key"] == ""
+        profile = providers.get_provider_profile("minting")
+        assert profile.refresh_runtime_credentials(reason="unauthorized") is None
+        assert not profile.prepare_pool_entry(None, "raw-token") and not profile.seed_pool_credentials()
+        try:
+            providers.get_provider_profile("process").create_client()
+        except auth.AuthError:
+            pass
+        else:
+            raise AssertionError("An external process started")
+        assert resolve(requested="static")["api_key"] == "offline-static-key"
         print(json.dumps({"ok": True}))
     elif case.get("operation") == "pool_rotation":
         pool = credential_pool.load_pool("deepseek")
@@ -245,6 +286,13 @@ class SharedAuthTests(unittest.TestCase):
 
     def test_auxiliary_credential_paths_cannot_refresh_or_spawn(self):
         self.assertTrue(self.run_case({"provider": "openrouter"}, operation="auxiliary")["ok"])
+
+    def test_provider_plugins_cannot_mint_or_spawn(self):
+        result = self.run_case({"provider": "openrouter"}, operation="plugin",
+            env="MINTING_TOKEN=raw-offline-token\nSTATIC_TOKEN=offline-static-key\n")
+        if result.get("skip"):
+            self.skipTest("This Hermes has no provider credential hooks")
+        self.assertTrue(result["ok"])
 
     def test_api_key_pool_rotates_after_401_without_writing_owner_store(self):
         rows = [{"id": name, "auth_type": "api_key", "source": "manual", "access_token": "offline-key-" + name} for name in ("first", "second")]

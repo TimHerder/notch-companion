@@ -8,7 +8,7 @@ Nothing here is used by the legacy private-home bridge.
 from __future__ import annotations
 
 import base64
-import importlib
+import importlib.util
 import json
 import math
 import sys
@@ -36,11 +36,58 @@ def _expiry(token):
 def _replace_aliases(original, replacement):
     """Replace already-imported Hermes aliases as well as future origin imports."""
     for name, module in tuple(sys.modules.items()):
-        if module is None or not name.startswith(("hermes_cli.", "agent.", "tools.", "tui_gateway.", "gateway.")):
+        if module is None or not name.startswith(("hermes_cli.", "agent.", "tools.", "tui_gateway.", "gateway.", "providers")):
             continue
         for key, value in tuple(vars(module).items()):
             if value is original:
                 setattr(module, key, replacement)
+
+
+def _guard_profile_credentials(unsupported):
+    """Keep provider plugins from minting or exchanging credentials here.
+
+    Hermes 0.23 moved these paths (Copilot's included) from core functions to
+    ProviderProfile hooks that any plugin may fill, also one registered later.
+    Returns the live set of provider names whose own hooks are blocked. Builds
+    with neither hooks nor hermes_cli.copilot_auth are unknown and fail closed.
+    """
+    minting = set()
+    try:
+        import providers
+        from providers.base import ProviderProfile
+    except ImportError:
+        providers = None
+    if providers is None or not hasattr(ProviderProfile, "resolve_api_key_secret"):
+        importlib.import_module("hermes_cli.copilot_auth")
+        return minting
+    # What each hook answers when it has no credential; none falls through to a raw token.
+    answers = {
+        "resolve_api_key_secret": ("", ""),
+        "prepare_pool_entry": "",
+        "seed_pool_credentials": [],
+        "refresh_runtime_credentials": None,
+    }
+    native = {name: getattr(ProviderProfile, name) for name in answers}
+
+    def protect(profile):
+        for name, answer in answers.items():
+            if getattr(type(profile), name) is not native[name]:
+                minting.add(profile.name)
+                setattr(profile, name, lambda *_args, _answer=answer, **_kwargs: _answer)
+        if profile.auth_type == "external_process":
+            profile.create_client = unsupported
+
+    native_register = providers.register_provider
+
+    def register_provider(profile):
+        protect(profile)
+        return native_register(profile)
+
+    _replace_aliases(native_register, register_provider)
+    for registry in (providers._REGISTRY, *(layer.registry for layer in providers._HOME_LAYERS.values())):
+        for profile in tuple(registry.values()):
+            protect(profile)
+    return minting
 
 
 def install_authentication_guard():
@@ -64,10 +111,10 @@ def install_authentication_guard():
     def unsupported(*_args, **_kwargs):
         fail()
 
-    class ReadOnlyPool(credential_pool.CredentialPool):
-        def _persist(self, *_args, **_kwargs):
-            # Cooldowns remain process-local; the owner's credential store wins.
-            pass
+    # Cooldowns remain process-local; the owner's credential store wins. Patched on
+    # the class because Hermes also builds filtered pool views itself.
+    credential_pool.CredentialPool._persist  # a renamed writer must fail closed
+    credential_pool.CredentialPool._persist = lambda *_args, **_kwargs: None
 
     def load_static_pool(provider):
         entries = []
@@ -78,17 +125,17 @@ def install_authentication_guard():
             # Native normalization recognizes OAuth tokens mislabeled as keys.
             if entry.auth_type == "api_key" and not entry.refresh_token:
                 entries.append(entry)
-        return ReadOnlyPool(provider, entries)
+        return credential_pool.CredentialPool(provider, entries)
 
     _replace_aliases(credential_pool.load_pool, load_static_pool)
     # Preserve native API-key exhaustion/rotation on 401; only OAuth refresh
     # requires ownership. Also protect pools retained before this hook installs.
     native_pool_refresh = credential_pool.CredentialPool._refresh_entry
 
-    def refresh_static_entry(pool, entry, *, force):
+    def refresh_static_entry(pool, entry, **kwargs):
         if entry.auth_type == credential_pool.AUTH_TYPE_OAUTH or entry.refresh_token:
             fail(NO_REFRESH)
-        return native_pool_refresh(pool, entry, force=force)
+        return native_pool_refresh(pool, entry, **kwargs)
 
     credential_pool.CredentialPool._refresh_entry = refresh_static_entry
 
@@ -155,13 +202,19 @@ def install_authentication_guard():
         return token
 
     _replace_aliases(original_anthropic, resolve_anthropic)
+    minting_providers = _guard_profile_credentials(unsupported)
     original_provider = auth.resolve_provider
 
     def resolve_provider(*args, **kwargs):
-        provider = original_provider(*args, **kwargs)
+        try:
+            provider = original_provider(*args, **kwargs)
+        except auth.AuthError as error:
+            if error.code == "invalid_provider":  # e.g. Copilot without its plugin: not a missing key
+                error.notch_message = UNSUPPORTED
+            raise
         config = auth.PROVIDER_REGISTRY.get(provider)
         if provider not in ("openai-codex", "openrouter", "custom") and (
-            provider == "copilot" or not config or config.auth_type != "api_key"
+            not config or config.auth_type != "api_key" or config.id == "copilot" or config.id in minting_providers
         ):
             fail()
         return provider
@@ -183,8 +236,9 @@ def install_authentication_guard():
         "agent.command_token_source": ("build_command_token_provider", "_mint"),
         "agent.vertex_adapter": ("get_vertex_credentials", "get_vertex_config", "has_vertex_credentials"),
         "agent.bedrock_adapter": ("has_aws_credentials", "_cached_client", "build_bedrock_openai_http_client", "configure_bedrock_openai_client_kwargs"),
-        "hermes_cli.copilot_auth": ("resolve_copilot_token", "exchange_copilot_token", "get_copilot_api_token"),
     }
+    if importlib.util.find_spec("hermes_cli.copilot_auth"):  # later builds: a provider plugin's hooks
+        unsupported_origins["hermes_cli.copilot_auth"] = ("resolve_copilot_token", "exchange_copilot_token", "get_copilot_api_token")
     # These optional SDK adapters otherwise auto-install dependencies at import.
     # No native/frontend threads exist yet; restore the installer immediately.
     from tools import lazy_deps
