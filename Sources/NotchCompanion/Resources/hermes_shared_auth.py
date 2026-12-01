@@ -36,22 +36,28 @@ def _expiry(token):
 def _replace_aliases(original, replacement):
     """Replace already-imported Hermes aliases as well as future origin imports."""
     for name, module in tuple(sys.modules.items()):
-        if module is None or not name.startswith(("hermes_cli.", "agent.", "tools.", "tui_gateway.", "gateway.", "providers")):
+        if module is None or not name.startswith(("hermes_cli.", "agent.", "tools.", "tui_gateway.", "gateway.")):
             continue
         for key, value in tuple(vars(module).items()):
             if value is original:
                 setattr(module, key, replacement)
 
 
-def _guard_profile_credentials(unsupported):
-    """Keep provider plugins from minting or exchanging credentials here.
+DECLINED = "notch_declined"
+# Profile hooks that resolve, exchange, seed or refresh a credential.
+CREDENTIAL_HOOKS = ("resolve_api_key_secret", "prepare_pool_entry", "seed_pool_credentials", "refresh_runtime_credentials")
 
-    Hermes 0.23 moved these paths (Copilot's included) from core functions to
-    ProviderProfile hooks that any plugin may fill, also one registered later.
-    Returns the live set of provider names whose own hooks are blocked. Builds
-    with neither hooks nor hermes_cli.copilot_auth are unknown and fail closed.
+
+def _guard_provider_plugins():
+    """Register an inert profile in place of a plugin that brings its own login.
+
+    Hermes 0.23 moved such logins (Copilot's included) from core functions to
+    ProviderProfile callbacks. Replacing the whole profile leaves no callback
+    reachable: credentials, catalogs, clients, or a hosted plugin's other
+    interpreter. Runs before discovery, and later (re)loads register here too.
+    Returns whether a provider is declined. Builds with neither these hooks nor
+    hermes_cli.copilot_auth are unknown and fail closed.
     """
-    minting = set()
     try:
         import providers
         from providers.base import ProviderProfile
@@ -59,35 +65,30 @@ def _guard_profile_credentials(unsupported):
         providers = None
     if providers is None or not hasattr(ProviderProfile, "resolve_api_key_secret"):
         importlib.import_module("hermes_cli.copilot_auth")
-        return minting
-    # What each hook answers when it has no credential; none falls through to a raw token.
-    answers = {
-        "resolve_api_key_secret": ("", ""),
-        "prepare_pool_entry": "",
-        "seed_pool_credentials": [],
-        "refresh_runtime_credentials": None,
-    }
-    native = {name: getattr(ProviderProfile, name) for name in answers}
+        return lambda _provider: False
+    native = {name: getattr(ProviderProfile, name) for name in CREDENTIAL_HOOKS}
 
-    def protect(profile):
-        for name, answer in answers.items():
-            if getattr(type(profile), name) is not native[name]:
-                minting.add(profile.name)
-                setattr(profile, name, lambda *_args, _answer=answer, **_kwargs: _answer)
-        if profile.auth_type == "external_process":
-            profile.create_client = unsupported
+    def brings_login(profile, bundled):
+        # Read from the instance: callbacks may be assigned there, not only overridden.
+        return (any(getattr(getattr(profile, name), "__func__", None) is not native[name] for name in CREDENTIAL_HOOKS)
+                or profile.refresh_credential is not None
+                or (not bundled and profile.auth_type != "api_key"))
 
     native_register = providers.register_provider
 
     def register_provider(profile):
-        protect(profile)
+        # Hermes imports its own plugins under this fixed package name.
+        bundled = sys._getframe(1).f_globals.get("__name__", "").startswith("plugins.model_providers.")
+        if brings_login(profile, bundled):
+            profile = ProviderProfile(name=profile.name, aliases=profile.aliases,
+                                      display_name=profile.display_name, auth_type=DECLINED)
         return native_register(profile)
 
-    _replace_aliases(native_register, register_provider)
     for registry in (providers._REGISTRY, *(layer.registry for layer in providers._HOME_LAYERS.values())):
-        for profile in tuple(registry.values()):
-            protect(profile)
-    return minting
+        if any(brings_login(profile, registry is providers._REGISTRY) for profile in registry.values()):
+            raise AttributeError("A provider plugin loaded before the guard")
+    providers.register_provider = register_provider
+    return lambda provider: getattr(providers.get_provider_profile(provider), "auth_type", None) == DECLINED
 
 
 def install_authentication_guard():
@@ -97,6 +98,7 @@ def install_authentication_guard():
     seeds/normalizes/persists auth.json even on reads, so it is deliberately not
     called. Only existing static rows enter this process; OAuth rows never do.
     """
+    declined = _guard_provider_plugins()  # before these imports discover plugins
     from hermes_cli import auth, auth_codex, runtime_provider
     from agent import credential_pool, anthropic_credentials
 
@@ -182,6 +184,11 @@ def install_authentication_guard():
         "hermes_cli.auth_minimax": ("_refresh_minimax_oauth_state", "resolve_minimax_oauth_runtime_credentials"),
         "agent.anthropic_credentials": ("_refresh_oauth_token", "refresh_anthropic_oauth_pure"),
     }
+    # Newer builds only: generic plugin OAuth token requests and Nous guest logins.
+    for name, functions in {"auth_oauth_pkce_plugin": ("_post_token",), "plugin_oauth": ("_refresh",),
+                            "anon_auth": ("mint_guest", "exchange_anon_jwt", "refresh_guest_state")}.items():
+        if importlib.util.find_spec("hermes_cli." + name):
+            refresh_functions["hermes_cli." + name] = functions
     for module_name, names in refresh_functions.items():
         module = importlib.import_module(module_name)
         for name in names:
@@ -202,7 +209,6 @@ def install_authentication_guard():
         return token
 
     _replace_aliases(original_anthropic, resolve_anthropic)
-    minting_providers = _guard_profile_credentials(unsupported)
     original_provider = auth.resolve_provider
 
     def resolve_provider(*args, **kwargs):
@@ -214,7 +220,7 @@ def install_authentication_guard():
             raise
         config = auth.PROVIDER_REGISTRY.get(provider)
         if provider not in ("openai-codex", "openrouter", "custom") and (
-            not config or config.auth_type != "api_key" or config.id == "copilot" or config.id in minting_providers
+            not config or config.auth_type != "api_key" or config.id == "copilot" or declined(config.id)
         ):
             fail()
         return provider
