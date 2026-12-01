@@ -125,9 +125,11 @@ try:
             assert "not supported" in error.notch_message
         else:
             raise AssertionError("A replaced built-in escaped the guard")
-        for name in ("static", "deepseek"):
-            providers.register_provider(ProviderProfile(name=name, env_vars=("DEEPSEEK_API_KEY",), base_url="https://static.example.test/v1"))
-            assert resolve(requested=name)["api_key"] == "offline-static-key"
+        for name in ("static", "deepseek", "refreshing"):
+            providers.register_provider(ProviderProfile(name=name, aliases=(name + "-alias",), env_vars=("DEEPSEEK_API_KEY",),
+                                                        base_url="https://static.example.test/v1"))
+            for requested in (name, name + "-alias"):
+                assert resolve(requested=requested)["api_key"] == "offline-static-key"
         from hermes_cli import auth_oauth_pkce_plugin, plugin_oauth
         for callback in (auth_oauth_pkce_plugin._post_token, plugin_oauth._refresh):
             try:

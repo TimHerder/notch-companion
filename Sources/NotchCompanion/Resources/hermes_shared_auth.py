@@ -82,6 +82,12 @@ def _guard_provider_plugins():
         if brings_login(profile, bundled):
             profile = ProviderProfile(name=profile.name, aliases=profile.aliases,
                                       display_name=profile.display_name, auth_type=DECLINED)
+        elif auth := sys.modules.get("hermes_cli.auth"):
+            # Hermes never replaces a mirrored row, so an updated plugin would stay declined.
+            rows = auth.PROVIDER_REGISTRY
+            for key, row in tuple(dict.items(rows)):
+                if row.id == profile.name and row.auth_type == DECLINED:
+                    dict.pop(rows, key, None)
         return native_register(profile)
 
     for registry in (providers._REGISTRY, *(layer.registry for layer in providers._HOME_LAYERS.values())):
