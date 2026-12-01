@@ -62,9 +62,14 @@ try:
         from agent.command_token_source import build_command_token_provider
         from agent.vertex_adapter import get_vertex_config
         from agent.bedrock_adapter import has_aws_credentials, _get_bedrock_runtime_client
-        from hermes_cli.copilot_auth import resolve_copilot_token
+        callbacks = []
+        try:
+            from hermes_cli.copilot_auth import resolve_copilot_token
+            callbacks.append(resolve_copilot_token)
+        except ImportError:
+            pass  # a provider plugin now; see the "plugin" operation
         for callback in (lambda: build_command_token_provider("must-not-execute", "office"),
-                         get_vertex_config, lambda: _get_bedrock_runtime_client("us-east-1"), resolve_copilot_token,
+                         get_vertex_config, lambda: _get_bedrock_runtime_client("us-east-1"), *callbacks,
                          lambda: auth.resolve_external_process_provider_credentials("copilot-acp"),
                          lambda: auxiliary_client._named_custom_api_key({"key_cmd": "must-not-execute"}, "office", "https://office.example.test")):
             try:
@@ -74,6 +79,65 @@ try:
             else:
                 raise AssertionError("Auxiliary credentials escaped guard")
         assert has_aws_credentials() is False
+        print(json.dumps({"ok": True}))
+    elif case.get("operation") == "plugin":
+        try:
+            import providers
+            from providers.base import ProviderProfile
+            ProviderProfile.resolve_api_key_secret
+        except (ImportError, AttributeError):
+            print(json.dumps({"skip": True}))
+            raise SystemExit
+        def minted(*args, **kwargs):
+            raise AssertionError("A provider plugin callback ran")
+        hooks = ("resolve_api_key_secret", "prepare_pool_entry", "seed_pool_credentials", "refresh_runtime_credentials")
+        catalogs = dict.fromkeys(("fetch_models", "create_client", "discover_models"), minted)
+        def plugin(name, hooks=(), auth_type="api_key", instance=(), **fields):
+            value = type("Plugin", (ProviderProfile,), {**catalogs, **dict.fromkeys(hooks, minted)})(
+                name=name, aliases=(name + "-alias",), env_vars=("MINTING_TOKEN",), auth_type=auth_type,
+                base_url="https://minting.example.test/v1", picker_catalog=minted, **fields)
+            for hook in instance:
+                setattr(value, hook, minted)
+            return value
+        # Registered after the guard, as installing or reloading a plugin does.
+        for name in hooks:
+            providers.register_provider(plugin("class-" + name.replace("_", "-"), hooks=(name,)))
+            providers.register_provider(plugin("instance-" + name.replace("_", "-"), instance=(name,)))
+        providers.register_provider(plugin("oauth", auth_type="oauth_external", refresh_credential=minted))
+        providers.register_provider(plugin("refreshing", refresh_credential=minted))
+        providers.register_provider(plugin("process", auth_type="external_process"))
+        names = [prefix + name.replace("_", "-") for name in hooks for prefix in ("class-", "instance-")]
+        from hermes_cli import models
+        for name in (*names, "oauth", "refreshing", "process"):
+            for requested in (name, name + "-alias"):
+                try:
+                    resolve(requested=requested)
+                except auth.AuthError as error:
+                    assert "not supported" in error.notch_message, error
+                else:
+                    raise AssertionError("A plugin login escaped the guard: " + requested)
+            assert models._catalog_fetcher(name) is None and not models._profile_live_catalog(name)
+        # A bundled name taken over by such a plugin, and the same name after a plain update.
+        providers.register_provider(plugin("deepseek", hooks=hooks))
+        try:
+            resolve(requested="deepseek")
+        except auth.AuthError as error:
+            assert "not supported" in error.notch_message
+        else:
+            raise AssertionError("A replaced built-in escaped the guard")
+        for name in ("static", "deepseek", "refreshing"):
+            providers.register_provider(ProviderProfile(name=name, aliases=(name + "-alias",), env_vars=("DEEPSEEK_API_KEY",),
+                                                        base_url="https://static.example.test/v1"))
+            for requested in (name, name + "-alias"):
+                assert resolve(requested=requested)["api_key"] == "offline-static-key"
+        from hermes_cli import auth_oauth_pkce_plugin, plugin_oauth
+        for callback in (auth_oauth_pkce_plugin._post_token, plugin_oauth._refresh):
+            try:
+                callback(None, None, {}, code="")
+            except auth.AuthError as error:
+                assert "cannot refresh" in str(error)
+            else:
+                raise AssertionError("Plugin OAuth refresh escaped the guard")
         print(json.dumps({"ok": True}))
     elif case.get("operation") == "pool_rotation":
         pool = credential_pool.load_pool("deepseek")
@@ -245,6 +309,13 @@ class SharedAuthTests(unittest.TestCase):
 
     def test_auxiliary_credential_paths_cannot_refresh_or_spawn(self):
         self.assertTrue(self.run_case({"provider": "openrouter"}, operation="auxiliary")["ok"])
+
+    def test_provider_plugins_cannot_mint_or_spawn(self):
+        result = self.run_case({"provider": "openrouter"}, operation="plugin",
+            env="MINTING_TOKEN=raw-offline-token\nDEEPSEEK_API_KEY=offline-static-key\n")
+        if result.get("skip"):
+            self.skipTest("This Hermes has no provider credential hooks")
+        self.assertTrue(result["ok"])
 
     def test_api_key_pool_rotates_after_401_without_writing_owner_store(self):
         rows = [{"id": name, "auth_type": "api_key", "source": "manual", "access_token": "offline-key-" + name} for name in ("first", "second")]

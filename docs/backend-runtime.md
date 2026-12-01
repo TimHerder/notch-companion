@@ -465,7 +465,13 @@ stores, reread after owner renewal and never refreshed here. Supported: native
 API-key providers, named custom endpoints, keyless/local endpoints and read-only
 Hermes Codex OAuth. Declined until a reviewed adapter exists: other OAuth,
 Copilot token exchange, cloud SDK credential chains (Bedrock, Vertex, Entra),
-external-process providers and Codex subprocess transport. Auxiliary model paths
+external-process providers and Codex subprocess transport. Hermes 0.23
+builds move Copilot and similar logins into provider plugins. A plugin that
+fills Hermes's credential or refresh hooks, or any added plugin that isn't
+API-key based, is registered as an inert entry without its callbacks; this also
+covers plugins loaded or updated later. Other API-key plugins work as installed.
+Plugin OAuth token requests and Nous guest logins are refused at their origin.
+Auxiliary model paths
 keep the same no-refresh boundary. Public-dashboard authentication is
 unsupported; the companion never disables that gate or claims desktop service
 ownership to bypass it. Incompatible auth interfaces fail with an authored

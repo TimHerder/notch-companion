@@ -8,7 +8,7 @@ Nothing here is used by the legacy private-home bridge.
 from __future__ import annotations
 
 import base64
-import importlib
+import importlib.util
 import json
 import math
 import sys
@@ -43,6 +43,60 @@ def _replace_aliases(original, replacement):
                 setattr(module, key, replacement)
 
 
+DECLINED = "notch_declined"
+# Profile hooks that resolve, exchange, seed or refresh a credential.
+CREDENTIAL_HOOKS = ("resolve_api_key_secret", "prepare_pool_entry", "seed_pool_credentials", "refresh_runtime_credentials")
+
+
+def _guard_provider_plugins():
+    """Register an inert profile in place of a plugin that brings its own login.
+
+    Hermes 0.23 moved such logins (Copilot's included) from core functions to
+    ProviderProfile callbacks. Replacing the whole profile leaves no callback
+    reachable: credentials, catalogs, clients, or a hosted plugin's other
+    interpreter. Runs before discovery, and later (re)loads register here too.
+    Returns whether a provider is declined. Builds with neither these hooks nor
+    hermes_cli.copilot_auth are unknown and fail closed.
+    """
+    try:
+        import providers
+        from providers.base import ProviderProfile
+    except ImportError:
+        providers = None
+    if providers is None or not hasattr(ProviderProfile, "resolve_api_key_secret"):
+        importlib.import_module("hermes_cli.copilot_auth")
+        return lambda _provider: False
+    native = {name: getattr(ProviderProfile, name) for name in CREDENTIAL_HOOKS}
+
+    def brings_login(profile, bundled):
+        # Read from the instance: callbacks may be assigned there, not only overridden.
+        return (any(getattr(getattr(profile, name), "__func__", None) is not native[name] for name in CREDENTIAL_HOOKS)
+                or profile.refresh_credential is not None
+                or (not bundled and profile.auth_type != "api_key"))
+
+    native_register = providers.register_provider
+
+    def register_provider(profile):
+        # Hermes imports its own plugins under this fixed package name.
+        bundled = sys._getframe(1).f_globals.get("__name__", "").startswith("plugins.model_providers.")
+        if brings_login(profile, bundled):
+            profile = ProviderProfile(name=profile.name, aliases=profile.aliases,
+                                      display_name=profile.display_name, auth_type=DECLINED)
+        elif auth := sys.modules.get("hermes_cli.auth"):
+            # Hermes never replaces a mirrored row, so an updated plugin would stay declined.
+            rows = auth.PROVIDER_REGISTRY
+            for key, row in tuple(dict.items(rows)):
+                if row.id == profile.name and row.auth_type == DECLINED:
+                    dict.pop(rows, key, None)
+        return native_register(profile)
+
+    for registry in (providers._REGISTRY, *(layer.registry for layer in providers._HOME_LAYERS.values())):
+        if any(brings_login(profile, registry is providers._REGISTRY) for profile in registry.values()):
+            raise AttributeError("A provider plugin loaded before the guard")
+    providers.register_provider = register_provider
+    return lambda provider: getattr(providers.get_provider_profile(provider), "auth_type", None) == DECLINED
+
+
 def install_authentication_guard():
     """Install before frontend imports, then return the guarded native resolver.
 
@@ -50,6 +104,7 @@ def install_authentication_guard():
     seeds/normalizes/persists auth.json even on reads, so it is deliberately not
     called. Only existing static rows enter this process; OAuth rows never do.
     """
+    declined = _guard_provider_plugins()  # before these imports discover plugins
     from hermes_cli import auth, auth_codex, runtime_provider
     from agent import credential_pool, anthropic_credentials
 
@@ -64,10 +119,10 @@ def install_authentication_guard():
     def unsupported(*_args, **_kwargs):
         fail()
 
-    class ReadOnlyPool(credential_pool.CredentialPool):
-        def _persist(self, *_args, **_kwargs):
-            # Cooldowns remain process-local; the owner's credential store wins.
-            pass
+    # Cooldowns remain process-local; the owner's credential store wins. Patched on
+    # the class because Hermes also builds filtered pool views itself.
+    credential_pool.CredentialPool._persist  # a renamed writer must fail closed
+    credential_pool.CredentialPool._persist = lambda *_args, **_kwargs: None
 
     def load_static_pool(provider):
         entries = []
@@ -78,17 +133,17 @@ def install_authentication_guard():
             # Native normalization recognizes OAuth tokens mislabeled as keys.
             if entry.auth_type == "api_key" and not entry.refresh_token:
                 entries.append(entry)
-        return ReadOnlyPool(provider, entries)
+        return credential_pool.CredentialPool(provider, entries)
 
     _replace_aliases(credential_pool.load_pool, load_static_pool)
     # Preserve native API-key exhaustion/rotation on 401; only OAuth refresh
     # requires ownership. Also protect pools retained before this hook installs.
     native_pool_refresh = credential_pool.CredentialPool._refresh_entry
 
-    def refresh_static_entry(pool, entry, *, force):
+    def refresh_static_entry(pool, entry, **kwargs):
         if entry.auth_type == credential_pool.AUTH_TYPE_OAUTH or entry.refresh_token:
             fail(NO_REFRESH)
-        return native_pool_refresh(pool, entry, force=force)
+        return native_pool_refresh(pool, entry, **kwargs)
 
     credential_pool.CredentialPool._refresh_entry = refresh_static_entry
 
@@ -135,6 +190,11 @@ def install_authentication_guard():
         "hermes_cli.auth_minimax": ("_refresh_minimax_oauth_state", "resolve_minimax_oauth_runtime_credentials"),
         "agent.anthropic_credentials": ("_refresh_oauth_token", "refresh_anthropic_oauth_pure"),
     }
+    # Newer builds only: generic plugin OAuth token requests and Nous guest logins.
+    for name, functions in {"auth_oauth_pkce_plugin": ("_post_token",), "plugin_oauth": ("_refresh",),
+                            "anon_auth": ("mint_guest", "exchange_anon_jwt", "refresh_guest_state")}.items():
+        if importlib.util.find_spec("hermes_cli." + name):
+            refresh_functions["hermes_cli." + name] = functions
     for module_name, names in refresh_functions.items():
         module = importlib.import_module(module_name)
         for name in names:
@@ -158,10 +218,15 @@ def install_authentication_guard():
     original_provider = auth.resolve_provider
 
     def resolve_provider(*args, **kwargs):
-        provider = original_provider(*args, **kwargs)
+        try:
+            provider = original_provider(*args, **kwargs)
+        except auth.AuthError as error:
+            if error.code == "invalid_provider":  # e.g. Copilot without its plugin: not a missing key
+                error.notch_message = UNSUPPORTED
+            raise
         config = auth.PROVIDER_REGISTRY.get(provider)
         if provider not in ("openai-codex", "openrouter", "custom") and (
-            provider == "copilot" or not config or config.auth_type != "api_key"
+            not config or config.auth_type != "api_key" or config.id == "copilot" or declined(config.id)
         ):
             fail()
         return provider
@@ -183,8 +248,9 @@ def install_authentication_guard():
         "agent.command_token_source": ("build_command_token_provider", "_mint"),
         "agent.vertex_adapter": ("get_vertex_credentials", "get_vertex_config", "has_vertex_credentials"),
         "agent.bedrock_adapter": ("has_aws_credentials", "_cached_client", "build_bedrock_openai_http_client", "configure_bedrock_openai_client_kwargs"),
-        "hermes_cli.copilot_auth": ("resolve_copilot_token", "exchange_copilot_token", "get_copilot_api_token"),
     }
+    if importlib.util.find_spec("hermes_cli.copilot_auth"):  # later builds: a provider plugin's hooks
+        unsupported_origins["hermes_cli.copilot_auth"] = ("resolve_copilot_token", "exchange_copilot_token", "get_copilot_api_token")
     # These optional SDK adapters otherwise auto-install dependencies at import.
     # No native/frontend threads exist yet; restore the installer immediately.
     from tools import lazy_deps

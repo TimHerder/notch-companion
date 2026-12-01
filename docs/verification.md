@@ -93,6 +93,13 @@ private development hasn't been re-run against this source snapshot. Known limit
 - Hermes: delegation hosting relies on Hermes 0.22.3 internals and fails closed
   with a notice if they change. Checked against the installed 0.22.3 with a
   throwaway frontend and no model call; no live delegating prompt yet.
+- Hermes 0.23.4 (2026-12-01): its Copilot sign-in left core, which failed the
+  authentication guard at startup. Checked against the installed 0.23.4: the
+  native guard tests, protected startup with fake keys, the existing profile's
+  connection, model catalog and session effort without a prompt, delegation
+  hosting, and the adapter's request fields against its wire contracts. Not yet
+  checked: a live prompt, and a real credential-hook plugin (an offline fixture
+  plugin only).
 - OpenClaw: delegation hosting through a role-`node` Gateway connection is
   covered by a fake-Gateway fixture only (OpenClaw isn't installed). Node
   pairing, command approval and the agent's `sessionKey` form are unverified.
