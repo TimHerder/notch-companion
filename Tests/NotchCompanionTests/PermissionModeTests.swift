@@ -155,7 +155,7 @@ import XCTest
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let executable = directory.appendingPathComponent("claude")
-        // Claude Code 2.1.358's refusal, and a CLI that answers with another mode.
+        // Claude Code 2.1.358's refusal, and CLIs that answer with another mode or none.
         let source = #"""
         #!/usr/bin/env python3
         import json, os, sys
@@ -166,9 +166,9 @@ import XCTest
             if frame['type'] != 'control_request': continue
             request = frame['request']; kind = request['subtype']; body = {}
             response = {'subtype': 'success', 'request_id': frame['request_id']}
-            if kind == 'initialize': body = {'session_state': 'idle', 'models': [{'value': name, 'resolvedModel': name, 'supportsAutoMode': name != 'old'} for name in ['new', 'old', 'other']]}
+            if kind == 'initialize': body = {'session_state': 'idle', 'models': [{'value': name, 'resolvedModel': name, 'supportsAutoMode': name != 'old'} for name in ['new', 'old', 'other', 'silent']]}
             if kind == 'set_model': model = request['model']
-            if kind == 'set_permission_mode': body = {'mode': 'default' if model == 'other' else request['mode']}
+            if kind == 'set_permission_mode': body = {} if model == 'silent' else {'mode': 'default' if model == 'other' else request['mode']}
             if kind == 'set_permission_mode' and request['mode'] == 'auto' and model == 'old':
                 response.update(subtype='error', error='Cannot set permission mode to auto: auto mode unavailable for this model', error_code='auto_mode_model')
             else: response['response'] = body
@@ -181,11 +181,12 @@ import XCTest
         try await client.connect()
         let created = try await client.request("session.create", params: ["cwd": directory.path, "project_trusted": true, "permission_mode": "auto"])
         let id = try XCTUnwrap(created["session_id"] as? String)
-        XCTAssertEqual((created["catalog"] as? RuntimeModelCatalog)?.models.map(\.offersAuto), [true, false, true])
+        XCTAssertEqual((created["catalog"] as? RuntimeModelCatalog)?.models.map(\.offersAuto), [true, false, true, true])
         let auto: [String: Any] = ["session_id": id, "mode": "auto"]
         let applied = try await client.request("session.permission.set", params: auto)
         XCTAssertEqual(applied["mode"] as? String, "auto")
-        for (model, words) in [("old", "auto mode unavailable for this model. Your message was not sent."), ("other", "did not apply the selected permission mode")] {
+        for (model, words) in [("old", "auto mode unavailable for this model. Your message was not sent."), ("other", "did not apply the selected permission mode"),
+                               ("silent", "did not apply the selected permission mode")] {
             _ = try await client.request("session.model.set", params: ["session_id": id, "model": model])
             do { _ = try await client.request("session.permission.set", params: auto); XCTFail("Auto must be refused on \(model)") }
             catch { XCTAssertTrue(error.localizedDescription.contains(words), error.localizedDescription) }

@@ -234,7 +234,8 @@ final class ClaudeClient: RuntimeTransport {
             let native = mode ?? target.inheritedMode ?? "default"
             if native == "bypassPermissions", !target.allowsBypass { target = try await reopen(target, allowBypass: true) }
             let applied = try await control(target, ["subtype": "set_permission_mode", "mode": native])
-            guard applied["mode"] == nil || applied["mode"] as? String == native else {
+            // Older CLIs name no mode in their reply. Auto is newer than that, and unnamed it could hide a wider mode still in force.
+            guard applied["mode"] as? String == native || applied["mode"] == nil && native != "auto" else {
                 throw AppError("Claude Code did not apply the selected permission mode. Your message was not sent.")
             }
             target.appliedMode = mode
