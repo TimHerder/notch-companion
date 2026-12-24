@@ -26,6 +26,22 @@ final class SessionManagementTests: XCTestCase {
         model.receive(name, payload: values.merging(["session_id": "parent"]) { old, _ in old })
     }
 
+    /// macOS asks at logout too, where a "cancel" from an idle app can call the logout off.
+    @MainActor func testAnIdleAppQuitsAtOnceAndABusyOneAsksFirst() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("notch-quit-\(UUID().uuidString)/sessions.json")
+        let model = AppModel(storageURL: file, playsSounds: false, client: ManagementTransport())
+        defer { model.shutdown(); try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let delegate = CompanionAppDelegate()
+        delegate.model = model
+        var asked = 0
+        model.activeOperationDecision = { _ in asked += 1; return .cancel }
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow)
+        model.sessions[0].state = .working
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateCancel)
+        for _ in 0..<100 where asked == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(asked, 1)
+    }
+
     func testChildFailureBeforeParentCompletionRemainsRed() {
         let (model, _, file) = fixture()
         defer { cleanUp(model, file) }

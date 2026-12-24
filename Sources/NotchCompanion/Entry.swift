@@ -21,7 +21,7 @@ enum NotchCompanionEntry {
 
 @MainActor
 final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
-    private var model: AppModel?
+    var model: AppModel?
     private var host: NativeHost?
     private var connectTask: Task<Void, Never>?
     private var terminationApproved = false
@@ -48,7 +48,8 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !terminationApproved, let model else { return .terminateNow }
+        // Idle, it quits at once: answering "cancel" first can call off a logout or restart.
+        guard !terminationApproved, let model, model.hasActiveWork else { return .terminateNow }
         Task { await model.requestQuit() }
         return .terminateCancel
     }
