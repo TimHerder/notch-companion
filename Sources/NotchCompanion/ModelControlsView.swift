@@ -645,39 +645,33 @@ struct RuntimeDefaultModelView: View {
     var body: some View {
         let key = ModelCatalogKey(route: RuntimeRoute(runtime: runtime), cwd: model.workspacePath)
         let catalog = model.modelCatalogs[key]
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    switch PanelTheme.current {
-                    case .refined: Text("Default model").font(CompanionStyle.caption).foregroundStyle(CompanionStyle.tertiary)
-                    case .tahoe: Text("Default model").font(.system(size: 11)).foregroundStyle(CompanionStyle.secondary)
-                    case .instrument: Text("Default model").font(.system(size: 11)).foregroundStyle(CompanionStyle.faint)
-                    }
-                    let value = Text(catalog.flatMap { $0.defaultModel.map($0.title(for:)) } ?? (model.loadingModelCatalogs.contains(key) ? "Loading…" : "Not reported"))
-                        .font(.system(size: 12, weight: .medium))
-                    Group {
-                        if PanelTheme.current == .refined { value.foregroundStyle(CompanionStyle.text) } else { value }
-                    }
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+        let name = catalog.flatMap { $0.defaultModel.map($0.title(for:)) } ?? (model.loadingModelCatalogs.contains(key) ? "Loading…" : "Not reported")
+        let label = Text("Default model").foregroundStyle(PanelTheme.pick(CompanionStyle.tertiary, CompanionStyle.secondary, CompanionStyle.faint))
+        let value = Text([name, catalog?.defaultModel?.provider].compactMap { $0 }.joined(separator: " · "))
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(CompanionStyle.text)
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                // The full-session sidebar is too narrow for one line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { label.fixedSize(); value.lineLimit(1) }
+                    VStack(alignment: .leading, spacing: 2) { label; value }
                 }
                 Spacer(minLength: 0)
                 QuietIconButton(symbol: "arrow.clockwise", label: "Refresh \(runtime.title) models", size: 22) {
                     Task { await model.loadModels(for: key, refresh: true) }
                 }.disabled(model.loadingModelCatalogs.contains(key))
             }
-            if let provider = catalog?.defaultModel?.provider { Text("Provider · \(provider)") }
             if let limit = catalog?.configuredContextWindow { Text("Configured context limit · \(limit.formatted()) tokens") }
             if let error = model.modelCatalogErrors[key] {
                 Text(error).foregroundStyle(CompanionStyle.amber).fixedSize(horizontal: false, vertical: true)
             }
-            Text(runtime == .codex ? "Inherited for new sessions in your default folder. Project settings can change this."
-                 : "Inherited from your existing \(runtime.title) profile.")
-                .fixedSize(horizontal: false, vertical: true)
         }
+        .help(runtime == .codex ? "Inherited for new sessions in your default folder. Project settings can change this."
+              : "Inherited from your existing \(runtime.title) profile.")
         .font(PanelTheme.pick(CompanionStyle.caption, .system(size: 10.5), .system(size: 11)))
         .foregroundStyle(PanelTheme.current == .refined ? CompanionStyle.tertiary : CompanionStyle.secondary)
-        .padding(.horizontal, PanelTheme.pick(14, 12, 12)).padding(.bottom, 12)
+        .padding(.horizontal, PanelTheme.pick(14, 12, 12)).padding(.bottom, 10)
         .task(id: key) { if model.connectionStatus(for: runtime).connected { await model.loadModels(for: key) } }
     }
 }

@@ -857,9 +857,9 @@ struct SettingsContent: View {
     }
 
     private var rows: some View {
-        // Tahoe and Instrument head each group; their icon tiles are Tahoe's.
-        VStack(alignment: .leading, spacing: PanelTheme.pick(12, 18, 14)) {
-            SettingsGroup(PanelTheme.pick(nil, "Sessions", "Defaults")) {
+        // The icon tiles are Tahoe's.
+        VStack(alignment: .leading, spacing: PanelTheme.pick(18, 18, 14)) {
+            SettingsGroup(PanelTheme.pick("Sessions", "Sessions", "Defaults")) {
                 SettingsRow("Default agent for new sessions", symbol: "sparkle", tint: .purple) {
                     defaultAgentButton
                         .accessibilityLabel("Default agent for new sessions, \(model.defaultRuntime.title)")
@@ -886,7 +886,7 @@ struct SettingsContent: View {
                         .help("Removes worktrees Notch Companion created, once their session is idle. One with uncommitted changes is kept, and a branch is deleted only once merged.")
                 }
             }
-            SettingsGroup(PanelTheme.pick(nil, "Composer", "Composer")) {
+            SettingsGroup("Composer") {
                 SettingsRow("Show model picker", symbol: "cube.fill", tint: .indigo) {
                     Toggle("Show model picker", isOn: $model.showModelPicker).toggleStyle(NotchSwitchStyle())
                         .help("Choose a model above the composer, separately for each conversation.")
@@ -924,7 +924,9 @@ struct SettingsContent: View {
                     Toggle("Show permission modes", isOn: $model.showPermissionModes).toggleStyle(NotchSwitchStyle())
                         .help("Choose how much the agent may do without asking, separately for each conversation. Harnesses without a native mapping keep their own settings.")
                 }
-                SettingsRow("Cross-agent delegation", symbol: "arrow.triangle.branch", tint: .pink, divider: true) {
+            }
+            SettingsGroup("Work") {
+                SettingsRow("Cross-agent delegation", symbol: "arrow.triangle.branch", tint: .pink) {
                     Toggle("Cross-agent delegation", isOn: $model.delegationEnabled).toggleStyle(NotchSwitchStyle())
                         .help("Let sessions of any harness (OpenCode from 2.0) hand a task to another harness you set up here. The child appears in the parent's team. Applies to sessions opened from now on.")
                 }
@@ -938,7 +940,7 @@ struct SettingsContent: View {
                 }
                 if model.outsideClientsEnabled { OutsideClientsSettingsView(model: model) }
             }
-            SettingsGroup(PanelTheme.pick(nil, "Notch", "Notch")) {
+            SettingsGroup("Notch") {
                 SettingsRow("Open on hover", symbol: "cursorarrow.rays", tint: .blue) {
                     Toggle("Open on hover", isOn: $model.openOnHover)
                         .toggleStyle(NotchSwitchStyle())
@@ -1025,7 +1027,7 @@ struct SettingsContent: View {
                     }
                 }
             }
-            SettingsGroup(PanelTheme.pick(nil, "General", "System")) {
+            SettingsGroup(PanelTheme.pick("General", "General", "System")) {
                 SettingsRow("Open at login", symbol: "power", tint: .gray) { OpenAtLoginToggle(model: model) }
                 ForEach(ShortcutAction.allCases) { action in
                     if action == .openPanel || Dictation.isAvailable {
@@ -1049,7 +1051,7 @@ struct SettingsContent: View {
                         .help("Choose the agent, look and notch updates again.")
                 }
             }
-            SettingsGroup(PanelTheme.pick(nil, "Agents", "Harnesses")) {
+            SettingsGroup(PanelTheme.pick("Agents", "Agents", "Harnesses")) {
                 ForEach(Array(RuntimeKind.allCases.enumerated()), id: \.element) { index, runtime in
                     let status = model.connectionStatus(for: runtime)
                     SettingsRow(runtime.title, divider: index > 0) {
@@ -1377,9 +1379,15 @@ struct SettingsGroup<Content: View>: View {
         switch PanelTheme.current {
         case .refined:
             let shape = RoundedRectangle(cornerRadius: CompanionStyle.Radius.card, style: .continuous)
-            VStack(spacing: 0) { content }
-                .background(CompanionStyle.well, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5))
+            VStack(alignment: .leading, spacing: 7) {
+                if let title {
+                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(CompanionStyle.secondary)
+                        .padding(.leading, 4).accessibilityAddTraits(.isHeader)
+                }
+                VStack(spacing: 0) { content }
+                    .background(CompanionStyle.well, in: shape)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5))
+            }
         case .tahoe:
             VStack(alignment: .leading, spacing: 7) {
                 if let title {

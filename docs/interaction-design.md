@@ -868,6 +868,11 @@ position are remembered (`FullSessionWindow`).
   connection that has not run a turn, and a connected one says so.
 - Header, banners, transcript, tabs and composer share one centred column at
   most 820 points wide; Settings, Usage and Scheduled use 620.
+- Settings heads its groups in every design (Instrument words three
+  differently): Sessions, Composer, Work (delegation, resuming at resets,
+  outside clients), Notch, General and Agents. An agent's row shows its
+  default model and provider on one line, stacked where the sidebar is narrow;
+  where that default comes from is its tooltip.
 - Settings opens in the main pane from a **Settings** row at the foot of the
   252-point sidebar, with **Scheduled** above it and **Usage** between them
   when **Show usage** is on.
