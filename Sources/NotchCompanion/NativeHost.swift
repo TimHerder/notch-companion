@@ -588,6 +588,7 @@ final class NativeHost: NSObject, NSMenuDelegate, NSWindowDelegate {
         if now - (lastVisibilitySample ?? 0) >= 0.5 {
             refreshSessionVisibility()
             model.refreshVisibleViews()
+            model.updateKeepAwake()
         }
         let location = NSEvent.mouseLocation
         let center = mascotCenter()

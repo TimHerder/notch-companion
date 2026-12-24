@@ -228,6 +228,9 @@ private development hasn't been re-run against this source snapshot. Known limit
   yet checked live: hover and pressed states of Instrument's white keys, the
   question card's More button and scroller flash, keyboard shortcuts for queued
   messages, and a snooze waking on a real question or approval.
+- Keep awake (2026-12-24): when a turn holds off idle sleep and lets go is
+  covered by offline tests that read macOS's own list of power assertions for
+  the process. Not yet checked: a Mac left alone on battery through a long turn.
 - Composer completions: the `/` and `@` triggers, ranking, hint selection,
   the open list owning ↑/↓, Return, Tab and Escape (and not opening under
   marked text), the per-session and per-folder command cache, Claude's
