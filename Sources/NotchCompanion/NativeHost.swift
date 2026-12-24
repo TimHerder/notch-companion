@@ -1115,6 +1115,8 @@ final class CompanionPanel: NSPanel {
         isReleasedWhenClosed = false
         becomesKeyOnlyIfNeeded = false
         acceptsMouseMovedEvents = true
+        // The app is never active while the notch is open, so macOS would hide every tooltip.
+        allowsToolTipsWhenApplicationIsInactive = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle, .canJoinAllApplications]
         animationBehavior = .none
     }

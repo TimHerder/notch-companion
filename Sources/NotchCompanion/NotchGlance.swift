@@ -206,9 +206,12 @@ enum SessionDigest {
             !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.questions != nil
         }) else { return "" }
         if message.role == "assistant", let question = message.questions?.first { return "Asks: " + oneLine(question.title) }
-        if message.role == "user" { return oneLine(String(message.text.prefix(400))) }
+        if message.role == "user" {
+            let shown = message.shownText
+            return shown.isEmpty ? "Continuing toward the goal" : oneLine(String(shown.prefix(400)))
+        }
         // Delivered files read as "Sent report.pdf", never as raw MEDIA: tags.
-        return plainText(String(MessageContent.preview(message.text).prefix(400)))
+        return plainText(String(MessageContent.preview(message.shownText).prefix(400)))
     }
 
     /// This turn's answer as one plain line: never the prompt, never an earlier turn's answer.

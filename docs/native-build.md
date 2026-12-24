@@ -288,7 +288,7 @@ the full render includes them.
 `--completion-only` renders the composer's `/` command list
 (`completion-commands`, `-full`) and `@` file list (`completion-files`, `-full`)
 from a synthetic catalog and a temporary folder.
-`--outside-clients-only` renders Settings → Outside MCP clients at 560 and 252
+`--outside-clients-only` renders Settings → Let other apps use your sessions at 560 and 252
 points: a new token with its snippets (`outside-clients-token-*`), the client
 list with one client's setup and a moved port (`-setup-*`), naming a new client
 (`-naming-*`), and a message an outside client sent (`-message`, `-message-full`).
@@ -304,6 +304,9 @@ Compact), a transcript with an unfolded Context compacted summary
 Resume at reset (`compact-`/`full-limit-reached`), the scheduled resume above
 the composer (`compact-`/`full-resume-scheduled`) and a stopped turn with
 Continue (`compact-`/`full-turn-stopped`).
+`--controls-only` renders the permission chooser on Default, Auto-edit and Full
+access (`permissions-`) and a settings row's explanation under its row and above
+one near the page's end (`settings-info`, `settings-info-above`).
 `--goals-only` renders the Goal overlay without a goal (`goal-overlay-new`),
 active (`goal-overlay-active`) and paused at its cap (`goal-overlay-cap`), a
 goal turn working with its footer line (`compact-`/`full-goal-working`) and the

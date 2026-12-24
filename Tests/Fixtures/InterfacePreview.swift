@@ -563,9 +563,44 @@ import ImageIO
         try render(FullSessionView(model: model), size: full, name: "full-worked-live", output: output)
     }
 
+    /// The permission chooser and a settings row's explanation, under the row and above one near the page's end.
+    @MainActor static func renderControls(output: URL, temporary: URL, preferences: UserDefaults) throws {
+        let model = AppModel(storageURL: temporary.appendingPathComponent("controls.json"), playsSounds: false, client: PreviewTransport(), preferences: preferences)
+        defer { model.shutdown() }
+        model.showPermissionModes = true
+        model.sessions[0].runtime = .codex
+        model.sessions[0].profileID = RuntimeRoute.defaultProfile(.codex)
+        func permissions(_ name: String) throws {
+            try render(ModelControlsView(model: model, choosingPermissions: true).padding(20)
+                .frame(width: 560, height: 330, alignment: .bottom).background(CompanionStyle.background)
+                .foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
+                size: NSSize(width: 560, height: 330), name: name, output: output)
+        }
+        try permissions("permissions-default")
+        model.sessions[0].permissionMode = .autoEdit
+        try permissions("permissions-auto-edit")
+        model.sessions[0].permissionMode = .fullAccess
+        try permissions("permissions-full-access")
+        for (name, last) in [("settings-info", false), ("settings-info-above", true)] {
+            let explained = SettingsRow("Let other apps use your sessions", divider: true) {
+                Toggle("Let other apps use your sessions", isOn: .constant(true)).toggleStyle(NotchSwitchStyle())
+            }.anchorPreference(key: SettingsInfoKey.self, value: .bounds) { SettingsInfo(text: "Apps on this Mac, such as Claude Desktop or Cursor, can read your sessions and send messages to them. Each one needs a token you create. They can't approve anything for you.", row: $0) }
+            let plain = ForEach(["Let agents work together", "Continue after a usage limit", "Keep the Mac awake while agents work"], id: \.self) { title in
+                SettingsRow(title, divider: true) { Toggle(title, isOn: .constant(true)).toggleStyle(NotchSwitchStyle()) }
+            }
+            try render(VStack(spacing: 0) {
+                SettingsGroup("Work") { if last { plain; explained } else { explained; plain } }
+                Spacer(minLength: 0)
+            }.frame(height: last ? 192 : 230).settingsInfo().padding(20)
+                .frame(width: 560, height: 270, alignment: .top).background(CompanionStyle.background)
+                .foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
+                size: NSSize(width: 560, height: 270), name: name, output: output)
+        }
+    }
+
     /// Markdown tables in an answer, a deny reason on a Claude approval, and Find
     /// in the full-session window selecting a call inside a folded turn.
-    /// Settings → Outside MCP clients: a new token with its snippets, the
+    /// Settings → Let other apps use your sessions: a new token with its snippets, the
     /// client list with one client's setup and a moved port, naming a new
     /// client, and a message an outside client sent.
     @MainActor static func renderOutsideClients(output: URL, temporary: URL, preferences: UserDefaults) throws {
@@ -578,8 +613,8 @@ import ImageIO
         func settings(_ view: OutsideClientsSettingsView, name: String, height: CGFloat = 1100) throws {
             for width: CGFloat in [560, 252] {
                 try render(SettingsGroup("Composer") {
-                    SettingsRow("Outside MCP clients", symbol: "point.3.connected.trianglepath.dotted", tint: .purple) {
-                        Toggle("Outside MCP clients", isOn: .constant(true)).toggleStyle(NotchSwitchStyle())
+                    SettingsRow("Let other apps use your sessions", symbol: "point.3.connected.trianglepath.dotted", tint: .purple) {
+                        Toggle("Let other apps use your sessions", isOn: .constant(true)).toggleStyle(NotchSwitchStyle())
                     }
                     view
                 }.padding(20)
@@ -1298,6 +1333,10 @@ import ImageIO
         }
         if CommandLine.arguments.contains("--work-only") {
             try renderWork(output: output, temporary: temporary, preferences: preferences)
+            return
+        }
+        if CommandLine.arguments.contains("--controls-only") {
+            try renderControls(output: output, temporary: temporary, preferences: preferences)
             return
         }
         if CommandLine.arguments.contains("--goals-only") {

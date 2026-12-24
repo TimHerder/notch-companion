@@ -63,7 +63,8 @@ struct SendComposerFixture: View {
         try? FileManager.default.removeItem(at: folder)
     }
     private func waitForRequest() async throws {
-        let deadline = Date().addingTimeInterval(5)
+        // The first send waits for two editors to draw for the first time, which takes seconds on a busy Mac.
+        let deadline = Date().addingTimeInterval(30)
         while transport.pending == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         _ = try XCTUnwrap(transport.pending)
     }

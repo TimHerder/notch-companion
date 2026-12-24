@@ -21,9 +21,10 @@ struct SessionGoal: Codable, Equatable {
     static let caps = 1...50
     static let defaultCap = 10
     static let marker = "GOAL COMPLETE"
+    private static let instructions = "\n\nWork toward this goal across turns."
+    private static let continuation = "Continue working toward the goal: "
 
     var isActive: Bool { pause == nil }
-    var progress: String { "\(turns)/\(limit)" }
     var pauseText: String? {
         switch pause {
         case nil: return nil
@@ -37,11 +38,21 @@ struct SessionGoal: Codable, Equatable {
         }
     }
 
+    /// The same reason where “Goal” already heads it: “Paused after 10 turns”.
+    var pauseReason: String? { pauseText.map { "P" + $0.dropFirst("Goal p".count) } }
+
     var startText: String {
-        "Goal: \(objective)\n\nWork toward this goal across turns. When it is fully met, end your final answer with a short summary, then a last line containing exactly \(Self.marker)."
+        "Goal: \(objective)\(Self.instructions) When it is fully met, end your final answer with a short summary, then a last line containing exactly \(Self.marker)."
     }
     var continueText: String {
-        "Continue working toward the goal: \(objective)\n\nReply with \(Self.marker) on its own last line when it is fully done."
+        "\(Self.continuation)\(objective)\n\nReply with \(Self.marker) on its own last line when it is fully done."
+    }
+
+    /// A goal message without what it tells the agent about the marker: the goal, or nothing for a follow-up.
+    static func shownText(_ message: String) -> String {
+        if message.hasPrefix(continuation) { return "" }
+        guard message.hasPrefix("Goal: "), let end = message.range(of: instructions, options: .backwards) else { return message }
+        return String(message[..<end.lowerBound].dropFirst(6))
     }
 
     /// The summary above the marker when the answer's last non-empty line, outside any code
@@ -82,6 +93,14 @@ extension ChatMessage {
     static let goal = "goal"
     /// The quiet row where a goal was reached, holding the agent's summary.
     static let goalReached = "goalReached"
+
+    /// The text as the transcript shows it, without a goal's instructions and its closing marker.
+    var shownText: String {
+        if kind == Self.goal { return SessionGoal.shownText(text) }
+        guard role == "assistant", text.holdsBytes("GOAL COMPLETE"), SessionGoal.completion(text) != nil,
+              let end = text.range(of: SessionGoal.marker, options: .backwards) else { return text }
+        return String(text[..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 extension QueuedSend {

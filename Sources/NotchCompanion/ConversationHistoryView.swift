@@ -477,11 +477,11 @@ private struct TranscriptMessageView: View, Equatable {
         if quotes {
             entry
                 .contextMenu {
-                    Button("Quote in reply", systemImage: "text.quote") { quote?(message.text) }
+                    Button("Quote in reply", systemImage: "text.quote") { quote?(message.shownText) }
                     if forks { Button("Fork from here", systemImage: "arrow.triangle.branch") { fork?() }.disabled(forkBlocker != nil) }
                     Button("Copy message", systemImage: "doc.on.doc", action: copy)
                 }
-                .accessibilityAction(named: "Quote in reply") { quote?(message.text) }
+                .accessibilityAction(named: "Quote in reply") { quote?(message.shownText) }
                 .accessibilityActions {
                     if forks { Button("Fork from here") { if forkBlocker == nil { fork?() } } }
                 }
@@ -513,6 +513,9 @@ private struct TranscriptMessageView: View, Equatable {
     @ViewBuilder private var drawn: some View {
         if commentary && message.role == "assistant" {
             commentaryBody
+        } else if message.kind == ChatMessage.goal, message.shownText.isEmpty {
+            DisclosureLine(title: "Continuing toward the goal", expanded: nil, rule: true)
+                .accessibilityElement(children: .combine)
         } else {
             switch PanelTheme.current {
             case .refined:
@@ -556,7 +559,7 @@ private struct TranscriptMessageView: View, Equatable {
 
     /// Delivered files leave the text and appear as previews or cards.
     private var content: MessageContent {
-        message.role == "user" ? MessageContent(text: message.text, media: []) : MessageContent.parse(message.text)
+        message.role == "user" ? MessageContent(text: message.shownText, media: []) : MessageContent.parse(message.shownText)
     }
 
     @ViewBuilder private func messageBody(_ content: MessageContent, interpretsMarkdown: Bool, questionGap: CGFloat) -> some View {
@@ -580,7 +583,7 @@ private struct TranscriptMessageView: View, Equatable {
     }
 
     private var quoteButton: some View {
-        Button { quote?(message.text) } label: { Image(systemName: "text.quote").font(.system(size: 10)) }
+        Button { quote?(message.shownText) } label: { Image(systemName: "text.quote").font(.system(size: 10)) }
             .buttonStyle(NotchIconButtonStyle(size: 22))
             .help("Quote in reply").accessibilityLabel("Quote in reply")
     }
@@ -601,7 +604,7 @@ private struct TranscriptMessageView: View, Equatable {
 
     private func copy() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(message.text, forType: .string)
+        NSPasteboard.general.setString(message.shownText, forType: .string)
     }
 
     // MARK: Refined
@@ -635,7 +638,7 @@ private struct TranscriptMessageView: View, Equatable {
             // The session names its harness; only relayed messages carry a label.
             if let label {
                 HStack(spacing: 6) {
-                    Label(label, systemImage: message.kind == ChatMessage.goal ? "scope" : "arrow.triangle.branch").font(.system(size: 11, weight: .semibold))
+                    AgentMessageLabel(label: label, message: message).font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(CompanionStyle.secondary)
                     Spacer(minLength: 0)
                     refinedCopyButton.padding(.vertical, -4)
@@ -686,7 +689,7 @@ private struct TranscriptMessageView: View, Equatable {
         return VStack(alignment: .leading, spacing: 6) {
             if let label = message.agentLabel {
                 HStack(spacing: 6) {
-                    Label(label, systemImage: message.kind == ChatMessage.goal ? "scope" : "arrow.triangle.branch").font(.system(size: 12, weight: .semibold))
+                    AgentMessageLabel(label: label, message: message).font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(CompanionStyle.secondary)
                     Spacer()
                     copyButton.padding(.vertical, -3)
@@ -712,7 +715,7 @@ private struct TranscriptMessageView: View, Equatable {
             // Each entry opens on a ruled log header: who, then when.
             HStack(spacing: 8) {
                 if let label = message.agentLabel {
-                    Label(label, systemImage: message.kind == ChatMessage.goal ? "scope" : "arrow.triangle.branch").font(.system(size: 11.5, weight: .semibold))
+                    AgentMessageLabel(label: label, message: message).font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(CompanionStyle.text)
                 } else if user {
                     Text("You").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(CompanionStyle.secondary)
@@ -860,6 +863,16 @@ private struct TranscriptToolGroup: View, Equatable {
 
 /// A quiet disclosure line: a turning chevron (or a status symbol), a label, and
 /// optionally a rule to the trailing edge.
+/// Who a message the companion sent came from. A goal is the user's own words, so it needs no mark.
+private struct AgentMessageLabel: View {
+    var label: String
+    var message: ChatMessage
+
+    var body: some View {
+        if message.kind == ChatMessage.goal { Text(label) } else { Label(label, systemImage: "arrow.triangle.branch") }
+    }
+}
+
 private struct DisclosureLine: View {
     var title: String
     /// Nil draws a static line without a chevron.
@@ -957,20 +970,9 @@ private struct SessionMarkerRow: View {
     var body: some View {
         let summary = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if message.kind == ChatMessage.goalReached {
-            VStack(alignment: .leading, spacing: PanelTheme.pick(6, 6, 5)) {
-                DisclosureLine(title: "Goal reached", expanded: nil, symbol: ("checkmark.circle", CompanionStyle.color(.finished)), rule: true)
-                if !summary.isEmpty {
-                    Text(summary).font(PanelTheme.pick(CompanionStyle.caption, .system(size: 12), .system(size: 11.5)))
-                        .foregroundStyle(CompanionStyle.secondary).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 14)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(PanelTheme.pick(CompanionStyle.hairline, CompanionStyle.separator, CompanionStyle.ruleStrong)).frame(width: 1)
-                        }
-                        .padding(.leading, 4.5)
-                }
-            }
-            .accessibilityElement(children: .combine)
+            // Its summary is the answer's last paragraph, right above.
+            DisclosureLine(title: "Goal reached", expanded: nil, symbol: ("checkmark.circle", CompanionStyle.color(.finished)), rule: true)
+                .accessibilityElement(children: .combine)
         } else if message.kind == ChatMessage.newSession {
             DisclosureLine(title: "New session", expanded: nil, symbol: ("plus.bubble", CompanionStyle.secondary), rule: true)
                 .accessibilityElement(children: .combine)

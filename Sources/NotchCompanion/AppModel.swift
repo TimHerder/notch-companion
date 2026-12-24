@@ -210,7 +210,7 @@ final class AppModel: ObservableObject {
     @Published var rewindingSessionIDs: Set<String> = []
     /// Sessions restoring files natively; no session in the same checkout may start a turn meanwhile.
     var restoringFilesSessionIDs: Set<String> = []
-    /// Settings → Resume automatically after limit resets.
+    /// Settings → Continue after a usage limit.
     @Published var resumeAutomatically = false {
         didSet { preferences.set(resumeAutomatically, forKey: Self.resumeAutomaticallyKey) }
     }
@@ -299,7 +299,7 @@ final class AppModel: ObservableObject {
         didSet { preferences.set(delegationEnabled, forKey: "delegation.enabled") }
     }
     let delegationServer = DelegationServer()
-    /// MCP clients outside the app (Settings → Outside MCP clients), off by default.
+    /// MCP clients outside the app (Settings → Let other apps use your sessions), off by default.
     @Published var outsideClientsEnabled = false {
         didSet { preferences.set(outsideClientsEnabled, forKey: OutsideClients.enabledKey); outsideClientsChanged() }
     }

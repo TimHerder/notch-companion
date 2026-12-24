@@ -108,6 +108,7 @@ import XCTest
         XCTAssertEqual(first.agentLabel, "Goal")
         XCTAssertTrue(transport.prompts[0].hasPrefix("Goal: All tests pass"))
         XCTAssertTrue(transport.prompts[0].contains("GOAL COMPLETE"))
+        XCTAssertEqual(first.shownText, "All tests pass", "The transcript leaves out what the agent is told")
 
         // One follow-up, through the queue and labelled.
         try await endTurn("Fixed the last one.\n\nGOAL COMPLETE", after: 2)
@@ -118,6 +119,8 @@ import XCTest
         XCTAssertEqual(reached.kind, ChatMessage.goalReached)
         XCTAssertTrue(reached.isSessionMarker)
         XCTAssertEqual(reached.text, "Fixed the last one.")
+        XCTAssertEqual(model.current?.messages.last { $0.kind == ChatMessage.goal }?.shownText, "", "A follow-up is a rule line")
+        XCTAssertEqual(model.current?.messages.last { $0.role == "assistant" }?.shownText, "Fixed the last one.")
         try await settle()
         XCTAssertEqual(transport.prompts.count, 2, "Nothing more is sent")
         XCTAssertTrue(model.current?.queuedSends.isEmpty == true)
@@ -134,10 +137,22 @@ import XCTest
         XCTAssertEqual(transport.prompts.count, 2)
         XCTAssertEqual(goal?.pause, .cap)
         XCTAssertEqual(goal?.pauseText, "Goal paused after 2 turns")
+        XCTAssertEqual(goal?.pauseReason, "Paused after 2 turns")
         model.resumeGoal(id)
         XCTAssertEqual(goal?.limit, 4)
         try await endTurn("More.", after: 3)
-        XCTAssertEqual(goal?.progress, "4/4")
+        XCTAssertEqual(goal.map { [$0.turns, $0.limit] }, [4, 4])
+    }
+
+    func testOnlyAGoalsOwnWordsAndMarkerLeaveTheTranscript() {
+        let goal = SessionGoal(objective: "Goal: two parts\n\nWork toward this goal across turns.\n\nThen ship", cap: 3, limit: 3)
+        XCTAssertEqual(ChatMessage(role: "user", text: goal.startText, kind: ChatMessage.goal).shownText, goal.objective)
+        XCTAssertEqual(ChatMessage(role: "user", text: goal.continueText, kind: ChatMessage.goal).shownText, "")
+        // Your own message and an answer that only mentions the marker stay whole.
+        XCTAssertEqual(ChatMessage(role: "user", text: goal.startText).shownText, goal.startText)
+        for text in ["I will write GOAL COMPLETE at the end.", "```\nGOAL COMPLETE\n```", "Done"] {
+            XCTAssertEqual(ChatMessage(role: "assistant", text: text).shownText, text)
+        }
     }
 
     func testStopFailureAndDisconnectPauseWithoutAFollowUp() async throws {

@@ -747,6 +747,41 @@ struct ChoiceMark: View {
     }
 }
 
+/// A small number between a minus and a plus, in the panel's own controls.
+struct NotchStepper: View {
+    @Binding var value: Int
+    var range: ClosedRange<Int>
+    var label: String
+    var title: (Int) -> String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            step("minus", by: -1)
+            Text(title(value)).monospacedDigit().foregroundStyle(CompanionStyle.text).lineLimit(1)
+                // Room for the widest value, so the buttons stay under the pointer.
+                .background { Text(title(range.upperBound)).monospacedDigit().hidden() }
+                .frame(minWidth: 52)
+            step("plus", by: 1)
+        }
+        .fixedSize()
+        .background(CompanionStyle.controlFill, in: RoundedRectangle(cornerRadius: PanelTheme.pick(11, 12, CompanionStyle.radius), style: .continuous))
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue(title(value))
+        .accessibilityAdjustableAction { value = clamped(value + ($0 == .increment ? 1 : -1)) }
+    }
+
+    private func clamped(_ next: Int) -> Int { min(max(next, range.lowerBound), range.upperBound) }
+
+    private func step(_ symbol: String, by change: Int) -> some View {
+        Button { value = clamped(value + change) } label: { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)) }
+            .buttonStyle(NotchIconButtonStyle(size: 22))
+            // Holding it down keeps counting.
+            .buttonRepeatBehavior(.enabled)
+            .disabled(clamped(value + change) == value)
+    }
+}
+
 /// A thin slider: a white (Refined) or accent (Tahoe) capsule with a round
 /// knob, or a hairline fader with a square cap (Instrument).
 struct NotchSlider: View {
