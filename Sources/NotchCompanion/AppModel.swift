@@ -4,9 +4,10 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var sessions: [CompanionSession] = [] { didSet { glanceCache = nil; liveCache = nil; noticedCache = nil; wakeSessionsThatNeedYou(since: oldValue) } }
+    @Published var sessions: [CompanionSession] = [] { didSet { glanceCache = nil; liveCache = nil; noticedCache = nil; indicatorCache = nil; moodCache = nil; wakeSessionsThatNeedYou(since: oldValue) } }
     @Published var currentID: String? {
         didSet {
+            moodCache = nil
             // Leaving a session counts as seeing it, so it never archives the moment it stops being the selection.
             if let oldValue, oldValue != currentID { update(oldValue) { $0.lastSeenAt = Date() } }
             acknowledgeVisibleSession(); refreshConnection()
@@ -173,7 +174,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var modelCatalogErrors: [ModelCatalogKey: String] = [:]
     @Published var errorMessage: String?
     @Published var page: PanelPage = .session { didSet { acknowledgeVisibleSession() } }
-    @Published var requests: [PendingRequest] = [] { didSet { glanceCache = nil; liveCache = nil } }
+    @Published var requests: [PendingRequest] = [] { didSet { glanceCache = nil; liveCache = nil; moodCache = nil } }
     @Published var submitting = false
     @Published var sessionSearch = ""
     @Published var sessionFilter: SessionFilter = .all
@@ -319,8 +320,10 @@ final class AppModel: ObservableObject {
     /// text only when sessions or requests actually change.
     private var glanceCache: [GlanceEntry]?
     private var liveCache: LiveActivity??
-    /// `noticedSessions`, which the host's 60 Hz tick and several views read through the indicators.
+    /// `noticedSessions`, the indicators and the mood, which the host's 60 Hz tick and several views read.
     var noticedCache: [CompanionSession]?
+    private var indicatorCache: [SessionIndicator]?
+    private var moodCache: CompanionMood?
 
     var current: CompanionSession? { sessions.first { $0.id == currentID } }
     func fileDropSession(_ id: String) -> CompanionSession? {
@@ -394,7 +397,12 @@ final class AppModel: ObservableObject {
     var topLevelSessions: [CompanionSession] { sessions.filter { $0.parentSessionID == nil } }
     var activeCount: Int { sessions.lazy.filter { $0.parentSessionID == nil && $0.isBusy }.count }
     var collapsedStatus: CollapsedStatus { CollapsedStatus.resolve(sessions: noticedSessions) }
-    var sessionIndicators: [SessionIndicator] { SessionIndicator.resolve(sessions: noticedSessions) }
+    var sessionIndicators: [SessionIndicator] {
+        if let indicatorCache { return indicatorCache }
+        let indicators = SessionIndicator.resolve(sessions: noticedSessions)
+        indicatorCache = indicators
+        return indicators
+    }
     var unreadResultCount: Int { noticedSessions.filter { $0.hasUnreadResult && !$0.isBusy }.count }
     var glanceEntries: [GlanceEntry] {
         if let glanceCache { return glanceCache }
@@ -421,6 +429,13 @@ final class AppModel: ObservableObject {
         if !requests.isEmpty { return .waiting }
         if activeCount > 0 { return .working }
         return current?.displayState ?? .idle
+    }
+    /// What the eyes show when nothing is announced and they are not dozing.
+    var companionMood: CompanionMood {
+        if let moodCache { return moodCache }
+        let mood = CompanionMood.resolve(overall: overallState, current: current)
+        moodCache = mood
+        return mood
     }
 
     init(storageURL: URL = AppPaths.sessions, playsSounds: Bool = true, client: (any RuntimeTransport)? = nil,

@@ -260,7 +260,7 @@ struct CompanionCharacter: View {
         let presentation = model.notchPresentation
         // A stage presents its announcement just as the widened band does.
         let announced = presentation.announce > 0.5 || presentation.stage > 0.3 ? model.announcement?.kind : nil
-        let base = CompanionMood.resolve(overall: model.overallState, current: model.current)
+        let base = model.companionMood
         let resolved = announced.map(CompanionMood.init(announcement:))
             ?? (model.drowsy && base.canDoze ? .sleeping : base)
         let act = MascotAct(mood: resolved, announcement: announced)
@@ -390,19 +390,15 @@ struct EyesDrawing: View, Animatable {
     }
 
     var body: some View {
-        Canvas { context, _ in
-            let reveal = min(1, max(0, expansion))
-            let scale = 1 + (Self.expandedScale - 1) * reveal
-            var face = context
-            face.translateBy(x: 38, y: 32)
-            face.scaleBy(x: scale, y: scale)
-            draw(in: face, expanded: reveal > 0.5)
-        }
+        let reveal = min(1, max(0, expansion))
+        EyesCanvas(figure: figure(expanded: reveal > 0.5), scale: 1 + (Self.expandedScale - 1) * reveal).equatable()
     }
 
     /// Draws the eyes around the context's origin in resting points, so any
     /// transform places them: the header's larger scale or the mascot's face.
-    func draw(in context: GraphicsContext, expanded: Bool) {
+    func draw(in context: GraphicsContext, expanded: Bool) { figure(expanded: expanded).draw(in: context) }
+
+    func figure(expanded: Bool) -> EyesFigure {
         let e = EyeMotion.expression(mood: mood, previous: previousMood, sinceMood: sinceMood,
                                      expanded: expanded, time: time, receiving: receiving,
                                      sinceGlance: sinceGlance, sinceAttach: sinceAttach,
@@ -411,31 +407,65 @@ struct EyesDrawing: View, Animatable {
         let width = 6 * e.width
         var height = max(1.8, 12 * e.height * (1 - 0.85 * closing))
         height += (width - height) * e.smile
-        let dx = e.pointer * pointer.width + e.gazeX * 3.5
-        let dy = e.pointer * pointer.height + e.gazeY * 2.5 - e.hop * 3
+        // An eighth of a Retina pixel: slow breaths and a settling gaze look the same in far fewer drawings.
+        func snapped(_ value: CGFloat) -> CGFloat { (value * 16).rounded() / 16 }
+        return EyesFigure(width: width, height: height, dx: snapped(e.pointer * pointer.width + e.gazeX * 3.5),
+                          dy: snapped(e.pointer * pointer.height + e.gazeY * 2.5 - e.hop * 3),
+                          tilt: e.tilt, smile: e.smile, doze: e.doze,
+                          sparkles: EyeMotion.sparkles(sinceDone: mood == .done ? sinceMood : -1, reducedMotion: reducedMotion))
+    }
+}
+
+/// The eyes' timeline runs at 60 Hz, but most frames look like the last one; those are not drawn again.
+private struct EyesCanvas: View, Equatable {
+    var figure: EyesFigure
+    var scale: CGFloat
+
+    var body: some View {
+        Canvas { context, _ in
+            var face = context
+            face.translateBy(x: 38, y: 32)
+            face.scaleBy(x: scale, y: scale)
+            figure.draw(in: face)
+        }
+    }
+}
+
+/// Everything one frame of the eyes draws.
+struct EyesFigure: Equatable {
+    var width: CGFloat
+    var height: CGFloat
+    var dx: CGFloat
+    var dy: CGFloat
+    var tilt: CGFloat
+    var smile: CGFloat
+    var doze: CGFloat
+    var sparkles: [EyeMotion.Sparkle]
+
+    func draw(in context: GraphicsContext) {
         let color = Color(white: 0.97)
         for side in [-1, 1] as [CGFloat] {
             var eye = context
             eye.translateBy(x: side * 6 + dx, y: dy)
-            eye.rotate(by: .degrees(Double(-side * e.tilt)))
-            if e.doze > 0 {
+            eye.rotate(by: .degrees(Double(-side * tilt)))
+            if doze > 0 {
                 var lid = eye
-                lid.opacity *= Double(e.doze)
+                lid.opacity *= Double(doze)
                 let half = width * 0.62
                 var path = Path()
                 path.move(to: CGPoint(x: -half, y: -half * 0.25))
                 path.addQuadCurve(to: CGPoint(x: half, y: -half * 0.25), control: CGPoint(x: 0, y: half * 0.9))
                 lid.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width * 0.42, lineCap: .round))
             }
-            if e.smile < 1, e.doze < 1 {
+            if smile < 1, doze < 1 {
                 var capsule = eye
-                capsule.opacity *= Double((1 - e.smile) * (1 - e.doze))
+                capsule.opacity *= Double((1 - smile) * (1 - doze))
                 capsule.fill(Path(roundedRect: CGRect(x: -width / 2, y: -height / 2, width: width, height: height),
                                   cornerRadius: min(width, height) / 2), with: .color(color))
             }
-            if e.smile > 0 {
+            if smile > 0 {
                 var arc = eye
-                arc.opacity *= Double(e.smile)
+                arc.opacity *= Double(smile)
                 let half = width * 0.6
                 var path = Path()
                 path.move(to: CGPoint(x: -half, y: half * 0.5))
@@ -443,7 +473,7 @@ struct EyesDrawing: View, Animatable {
                 arc.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width * 0.62, lineCap: .round))
             }
         }
-        for sparkle in EyeMotion.sparkles(sinceDone: mood == .done ? sinceMood : -1, reducedMotion: reducedMotion) {
+        for sparkle in sparkles {
             var star = context
             star.translateBy(x: sparkle.x, y: sparkle.y)
             star.rotate(by: .degrees(sparkle.degrees))

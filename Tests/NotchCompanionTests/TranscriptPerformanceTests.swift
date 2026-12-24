@@ -58,6 +58,35 @@ final class TranscriptPerformanceTests: XCTestCase {
         XCTAssertEqual(publications, 1, "Nothing is refreshed while the panel is closed.")
     }
 
+    /// The 60 Hz tick reads the dots and the mood from a cache, so everything they depend on must clear it.
+    @MainActor func testIndicatorsAndMoodFollowEveryChangeTheyDependOn() {
+        let (model, storage) = fixture()
+        defer { cleanUp(model, storage) }
+        func check(_ step: String, line: UInt = #line) {
+            XCTAssertEqual(model.sessionIndicators, SessionIndicator.resolve(sessions: model.noticedSessions), step, line: line)
+            XCTAssertEqual(model.companionMood, CompanionMood.resolve(overall: model.overallState, current: model.current), step, line: line)
+        }
+        model.sessions = [CompanionSession(id: "a", runtimeID: "ra", state: .finished), CompanionSession(id: "b", state: .failed)]
+        model.currentID = "a"
+        check("finished")
+        XCTAssertEqual(model.companionMood, .done)
+        model.currentID = "b"
+        check("another session selected")
+        XCTAssertEqual(model.companionMood, .failed)
+        model.sessions[0].state = .working
+        check("work started")
+        XCTAssertEqual(model.companionMood, .working)
+        model.requests = [PendingRequest(id: "r", kind: .clarification, title: "Which one?", detail: "", choices: [], sessionID: "ra")]
+        check("question asked")
+        XCTAssertEqual(model.companionMood, .waiting)
+        model.requests = []
+        check("question answered")
+        model.sessions[1].snoozedUntil = Date().addingTimeInterval(3_600)
+        check("snoozed")
+        model.sessions.removeAll { $0.id == "a" }
+        check("removed")
+    }
+
     /// The transcript does not observe the model, so it must still be drawn again for what it
     /// shows of it, and only for that.
     @MainActor func testTranscriptIsDrawnAgainForWhatItShows() async throws {
