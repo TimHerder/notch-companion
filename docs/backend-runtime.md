@@ -485,11 +485,15 @@ lists models, so its program is verified first: before any plugin loads, and
 after every profile reload, the guard pins the plugin's own command setting in
 this process to a Claude Code whose Anthropic signature `codesign` verifies (the
 user's configured one, else `claude` on the path), or to `/usr/bin/false` when
-there is none; Hermes's separate plugin host inherits it. In this process every
+there is none. In this process every
 direct start of `claude` is checked again, by file identity, so a replaced or
 updated program is verified before it runs. The same step forces
 `DISABLE_AUTOUPDATER`, so the plugin never runs `claude update` whatever the
-profile's `.env` says. Neither changes the profile. Logins the user named in
+profile's `.env` says. Neither changes the profile. Under `plugins.isolation:
+host` Hermes first imports a plugin in a throwaway interpreter whose environment
+it builds from scratch, so both settings are added to every Python helper this
+process starts; Hermes itself cannot run this provider in that mode, and the
+refusal says so. Logins the user named in
 Hermes's credential pool are kept (never one with a refresh grant). As in Hermes itself, the
 plugin's loopback relay passes each request's `Authorization` header through the
 Hermes process; the companion neither reads nor stores it. Hermes 0.23

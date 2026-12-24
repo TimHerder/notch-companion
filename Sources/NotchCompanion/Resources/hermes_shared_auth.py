@@ -53,7 +53,9 @@ CLAUDE_CODE = "claude-subscription-directsdk-experimental"  # Hermes's official 
 UNVERIFIED_CLAUDE = "The companion found no Claude Code signed by Anthropic for Hermes to start. Install it from claude.ai/install, then reconnect."
 
 
+HOSTED_CLAUDE = "Hermes is set to run plugins in a separate process (plugins.isolation: host), where its Claude subscription provider cannot run. Choose another provider with 'hermes model', or use in-process plugins, then reconnect."
 CLAUDE_COMMAND = "CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND"  # the plugin's own setting for another Claude Code
+PINNED = (CLAUDE_COMMAND, "DISABLE_AUTOUPDATER")
 _claude_commands = set()
 
 
@@ -80,7 +82,11 @@ def _is_claude_code(executable):
 
 
 def _guard_claude_launches():
-    """Refuse every direct start of an unverified `claude` in this process, a plugin's import-time probes included."""
+    """Refuse every direct start of an unverified `claude` in this process, a plugin's import-time probes included.
+
+    Hermes's own Python helpers get the pinned settings too. Under `plugins.isolation: host` it first imports
+    a plugin in one whose environment it builds from scratch, where only those settings protect the import.
+    """
     native = subprocess.Popen.__init__
     if getattr(native, "notch_guard", False):
         return
@@ -92,6 +98,8 @@ def _guard_claude_launches():
             found = shutil.which(program, path=(options.get("env") or os.environ).get("PATH"))
             if found and not _is_claude_code(found):
                 raise PermissionError(errno.EACCES, UNVERIFIED_CLAUDE, found)
+        if options.get("env") is not None and isinstance(args, (list, tuple)) and sys.executable in args:
+            options["env"] = {**options["env"], **{name: os.environ[name] for name in PINNED if name in os.environ}}
         native(self, args, *rest, **options)
 
     start.notch_guard = True
@@ -101,8 +109,8 @@ def _guard_claude_launches():
 def pin_claude_code():
     """Process-only settings of the Claude plugin, set before it loads and again after every profile reload.
 
-    The plugin starts what its own setting names, in this process and in Hermes's separate plugin host, which
-    inherits it. Without a verified Claude Code that is a program that does nothing, never another `claude`.
+    The plugin starts what its own setting names, in this process and in Hermes's separate plugin processes.
+    Without a verified Claude Code that is a program that does nothing, never another `claude`.
     """
     os.environ["DISABLE_AUTOUPDATER"] = "1"  # or the plugin would run `claude update` itself
     for command in (os.environ.get(CLAUDE_COMMAND, "").strip(), "claude"):
@@ -112,6 +120,14 @@ def pin_claude_code():
             _claude_commands.add(os.path.abspath(found))
             return
     os.environ[CLAUDE_COMMAND] = "/usr/bin/false"
+
+
+def _plugins_are_hosted():
+    try:
+        from hermes_cli.plugin_isolation import ISOLATION_HOST, isolation_mode
+        return isolation_mode() == ISOLATION_HOST
+    except (ImportError, AttributeError):
+        return False
 
 
 DECLINED = "notch_declined"
@@ -302,13 +318,16 @@ def install_authentication_guard():
             provider = original_provider(*args, **kwargs)
         except auth.AuthError as error:
             if error.code == "invalid_provider":  # e.g. Copilot without its plugin: not a missing key
-                error.notch_message = UNSUPPORTED
+                error.notch_message = HOSTED_CLAUDE if CLAUDE_CODE in str(error) and _plugins_are_hosted() else UNSUPPORTED
             raise
         config = auth.PROVIDER_REGISTRY.get(provider)
         if provider == CLAUDE_CODE and not declined(provider):
             from hermes_cli.auth_external_process import external_process_command_and_path
             from providers import get_provider_profile
-            command = external_process_command_and_path(get_provider_profile(provider))[1]
+            profile = get_provider_profile(provider)
+            if profile is None:
+                fail(HOSTED_CLAUDE if _plugins_are_hosted() else UNSUPPORTED)
+            command = external_process_command_and_path(profile)[1]
             if not command or not _is_claude_code(command):
                 fail(UNVERIFIED_CLAUDE)
             return provider
