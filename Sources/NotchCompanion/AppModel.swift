@@ -258,6 +258,7 @@ final class AppModel: ObservableObject {
 
     let client: any RuntimeTransport
     private var persistTask: Task<Void, Never>?
+    private var saveDeadline: ContinuousClock.Instant?
     private var changeRevisions: [String: UUID] = [:]
     private var changeTasks: [String: Task<Void, Never>] = [:]
     /// Each session's assistant message that opened its current native turn.
@@ -456,9 +457,11 @@ final class AppModel: ObservableObject {
         askShortcut = ShortcutAction.ask.load(preferences)
         rateLimits = preferences.data(forKey: "usage.rateLimits").flatMap { try? JSONDecoder().decode([String: [RuntimeRateLimit]].self, from: $0) } ?? [:]
         try? AppPaths.prepare()
-        if let data = try? Data(contentsOf: storageURL), let saved = try? JSONDecoder().decode([CompanionSession].self, from: data) {
+        let loaded = registry.load()
+        if let loaded {
+            let saved = loaded.sessions
             let backup = storageURL.appendingPathExtension("before-runtimes")
-            if !FileManager.default.fileExists(atPath: backup.path) {
+            if let data = loaded.legacy, !FileManager.default.fileExists(atPath: backup.path) {
                 do { try data.write(to: backup, options: .withoutOverwriting); try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path) }
                 catch { persistenceBlocked = true; errorMessage = "Could not back up existing history: \(error.localizedDescription)" }
             }
@@ -495,9 +498,11 @@ final class AppModel: ObservableObject {
             }
             // Restoring can turn a busy snoozed session into an unconfirmed send or unverified work.
             wakeSessionsThatNeedYou(since: saved)
+            if !loaded.unreadable.isEmpty {
+                errorMessage = "\(loaded.unreadable.count) saved \(loaded.unreadable.count == 1 ? "session" : "sessions") could not be read. The files were left untouched in \(RegistryWriter.folder(for: storageURL).path)."
+            }
         }
-        if FileManager.default.fileExists(atPath: storageURL.path), sessions.isEmpty,
-           (try? JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storageURL))) == nil {
+        if loaded == nil, FileManager.default.fileExists(atPath: storageURL.path) {
             persistenceBlocked = true
             errorMessage = "Existing session history could not be read. It has been left untouched; restore it before starting new work."
         }
@@ -547,8 +552,8 @@ final class AppModel: ObservableObject {
                 self.scheduleDeferredOperationIfIdle()
             }
         }
-        // Off the main thread, so the first save after launch need not encode the whole registry.
-        registry.prepare(sessions)
+        // Off the main thread, so the first save after launch need not write every session a quit left open.
+        if loaded != nil { saveLater() }
     }
 
     func connectionStatus(for runtime: RuntimeKind) -> (connected: Bool, message: String) {
@@ -2743,10 +2748,15 @@ final class AppModel: ObservableObject {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         mutate(&sessions[index])
     }
+    /// Saves once things are quiet, but a session that keeps streaming cannot hold a draft back for long.
     func scheduleSave() {
+        let deadline = saveDeadline ?? .now + .seconds(5)
+        saveDeadline = deadline
         persistTask?.cancel()
         persistTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(800)); self?.saveLater() } catch { }
+            do { try await Task.sleep(until: min(.now + .milliseconds(800), deadline), clock: .continuous) } catch { return }
+            self?.saveDeadline = nil
+            self?.saveLater()
         }
     }
     /// The debounced save. Nothing waits for it, so it encodes and writes off the main thread.
@@ -2755,8 +2765,8 @@ final class AppModel: ObservableObject {
         registry.writeLater(sessions) { [weak self] error in self?.saveFailed(error) }
     }
     /// On disk when it returns, after any debounced save still being written.
-    // shortcut: a session that changed is encoded whole, and the registry written whole, while the caller
-    // waits (some 100 ms in a session of 8 MB); store sessions apart if these saves show in a profile.
+    // shortcut: a session that changed is encoded and written whole while the caller waits (some 100 ms
+    // in a session of 8 MB); store its tool output apart if these saves show in a profile.
     @discardableResult
     func save() -> Bool {
         guard !persistenceBlocked else { return false }

@@ -131,7 +131,7 @@ import XCTest
         XCTAssertEqual(model.current?.latestResponse, "Done", "The row is not an answer")
         let timeline = ConversationTimeline.build(session: model.current!)
         XCTAssertEqual(timeline.last?.id, "message:\(marker.id)")
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))[0]
+        let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions[0]
         XCTAssertEqual(saved.messages.last?.kind, ChatMessage.contextCompacted)
     }
 
@@ -346,7 +346,7 @@ import XCTest
         model.sessions[0].agents = [ChildAgent(id: "child", title: "Child", state: .working)]
         await model.interrupt()
         XCTAssertTrue(model.current?.queuedSends.isEmpty == true)
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))[0]
+        let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions[0]
         XCTAssertTrue(saved.queuedSends.isEmpty, "Gone before a restart could bring it back")
     }
 

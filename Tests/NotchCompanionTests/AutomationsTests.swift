@@ -221,7 +221,7 @@ import XCTest
         model.shutdown()
 
         let (reopened, _) = makeModel(folder: store)
-        reopened.sessions = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: store.appendingPathComponent("sessions.json")))
+        reopened.sessions = try XCTUnwrap(RegistryWriter.read(store.appendingPathComponent("sessions.json"))).sessions
         reopened.loadScheduledTasks()
         XCTAssertEqual(reopened.scheduledTasks.first?.nextRun, due)
         reopened.runDueScheduledTasks(now: now)

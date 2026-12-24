@@ -187,7 +187,7 @@ final class RuntimeIntegrationTests: XCTestCase {
         XCTAssertTrue(context.contains("Important context"))
         XCTAssertTrue(context.contains("Prior answer"))
         XCTAssertTrue(transport.calls.isEmpty, "Continuation must not submit or create native state")
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))
+        let saved = try XCTUnwrap(RegistryWriter.read(file)).sessions
         XCTAssertEqual(saved, model.sessions)
     }
 
@@ -248,7 +248,7 @@ final class RuntimeIntegrationTests: XCTestCase {
         XCTAssertTrue(model.sessionIndicators.isEmpty)
         XCTAssertNotNil(model.current?.pendingSubmission)
         XCTAssertTrue(model.hasActiveWork, "Reading cannot certify native delivery or allow a silent reload")
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))
+        let saved = try XCTUnwrap(RegistryWriter.read(file)).sessions
         XCTAssertNotNil(saved.first?.pendingSubmission)
         // A relaunch or disconnect records a provisional outcome for the unconfirmed turn.
         let row = try XCTUnwrap(model.current?.messages.last { $0.role == "user" })

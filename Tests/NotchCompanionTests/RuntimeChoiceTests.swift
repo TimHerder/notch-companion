@@ -137,7 +137,7 @@ import XCTest
         model.sessions[0].attachments = [Attachment(url: URL(fileURLWithPath: "/tmp/keep-me.txt"))]
         model.sessions.append(CompanionSession(id: "other", title: "Other conversation"))
         model.setRuntime(.codex, for: id)
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))
+        let saved = try XCTUnwrap(RegistryWriter.read(file)).sessions
         let draft = try XCTUnwrap(saved.first { $0.id == id })
         XCTAssertEqual(draft.runtime, .codex)
         XCTAssertEqual(draft.profileID, RuntimeRoute.defaultProfile(.codex))

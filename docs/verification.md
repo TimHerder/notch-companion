@@ -183,6 +183,15 @@ private development hasn't been re-run against this source snapshot. Known limit
   measured on the physical notch, in the running app or with Instruments. One
   hosted test checks that the transcript is drawn again for a turn unfolding
   and a new message, not for each value it reads from the model.
+- Session files (2026-12-24): order, additions and removals, which files a save
+  writes, the split of an earlier single file with both backups kept, files a
+  crash left behind, one and all files unreadable, two running copies, a refused
+  write and the latest a draft is saved are covered by offline tests. In an
+  optimized build over a synthetic 77 MB registry of 217 sessions on one Apple
+  silicon Mac, a save after one ordinary session changed wrote 77 → 0.33 MB,
+  loading took about 490 → 100 ms and the loaded registry 303 → 138 MB of
+  memory; the split itself took about 0.4 s, once, off the main thread. Not yet
+  checked: a real registry, and power loss during a save.
 - Scheduled tasks and PR watch: schedule arithmetic (DST in both directions,
   time-zone change, clock set back, weekly, hourly, once), missed-run catch-up
   and skipping, waiting on a busy destination and on the previous run, restart

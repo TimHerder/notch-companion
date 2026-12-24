@@ -49,7 +49,7 @@ import XCTest
 
         // Persisted, and older saves decode unpinned.
         model.save()
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: model.storageURL))
+        let saved = try XCTUnwrap(RegistryWriter.read(model.storageURL)).sessions
         XCTAssertEqual(saved.filter(\.isPinned).map(\.id), ["old", "b"])
         var older = try JSONSerialization.jsonObject(with: JSONEncoder().encode(read("x"))) as! [String: Any]
         older.removeValue(forKey: "isPinned")

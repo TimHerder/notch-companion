@@ -216,7 +216,7 @@ final class ACPIntegrationTests: XCTestCase {
             XCTAssertEqual(model.current?.permissionMode, .plan)
             XCTAssertNil(model.current?.planReadyTurnID, "An answered native plan (\(choice)) needs no Plan ready banner")
         }
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage)).first { $0.id == id }
+        let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions.first { $0.id == id }
         XCTAssertEqual(saved?.planReadyDismissedTurnID, model.current?.messages.last { $0.role == "user" }?.id)
     }
 

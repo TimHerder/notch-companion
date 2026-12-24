@@ -1190,11 +1190,20 @@ unchanged and resumable; nothing native happens until Send, and no history is
 rewritten or merged. Exports are mode 0600 in the private `Migration Context`
 directory.
 
-The registry is one JSON file, rewritten whole and atomically. A save encodes
-again only the sessions that changed since the one before, and one serial
-writer keeps saves in the order they were asked for. The save that follows
-activity (800 ms after the last event, keystroke or selection) is written off
-the main thread; a save that gates a send or a native call is on disk, after
+The registry is `sessions.json`, which lists one file per session, in order, in
+the `Sessions` folder beside it (folder 0700, files 0600). A save writes a new
+file for each session that changed since the one before, replaces the list
+atomically, then removes the files it no longer lists, so what is on disk is
+always one whole save. One serial writer keeps saves in the order they were
+asked for. At launch a session file that cannot be read stays listed and
+untouched, and a message names the folder; if none can be read, nothing is
+saved over them. Files no list names are removed once a day old. The single
+file earlier builds wrote is read, split at the first save and kept as
+`sessions.json.before-split`; an earlier build refuses the new list as
+unreadable and leaves it alone, so going back means renaming that copy to
+`sessions.json`, without what happened since. The save that follows
+activity (800 ms after the last event, keystroke or selection, and at most 5 s
+after the first) is written off the main thread; a save that gates a send or a native call is on disk, after
 any earlier one, before its caller continues. Quitting waits for the last one.
 
 A saved staging record keeps submitted text/files as the composer clears, before

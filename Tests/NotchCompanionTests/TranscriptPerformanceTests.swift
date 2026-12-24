@@ -155,60 +155,26 @@ final class TranscriptPerformanceTests: XCTestCase {
         XCTAssertEqual(publications, 1)
     }
 
-    /// A save reuses the encoding of each session that did not change, and the file is still
-    /// byte for byte the encoding of them all.
-    @MainActor func testSaveWritesTheWholeRegistryWhileEncodingOnlyChangedSessions() throws {
-        let (model, storage) = fixture()
-        defer { cleanUp(model, storage) }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        model.sessions = (0..<3).map { index in
-            var session = Self.longSession(turns: 2)
-            session.id = "session-\(index)"
-            return session
-        }
-        XCTAssertTrue(model.save())
-        XCTAssertEqual(try Data(contentsOf: storage), try encoder.encode(model.sessions))
-        model.sessions[1].messages.append(ChatMessage(role: "user", text: "Changed, with \"quotes\" and ünïcödé"))
-        model.sessions.remove(at: 2)
-        model.sessions.insert(CompanionSession(id: "new"), at: 0)
-        XCTAssertTrue(model.save())
-        XCTAssertEqual(try Data(contentsOf: storage), try encoder.encode(model.sessions))
-        model.sessions = []
-        XCTAssertTrue(model.save())
-        XCTAssertEqual(try Data(contentsOf: storage), Data("[]".utf8))
-    }
-
     /// The debounced save reaches the disk with nobody waiting for it.
     @MainActor func testDebouncedSaveIsWritten() async throws {
         let (model, storage) = fixture()
         defer { cleanUp(model, storage) }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
         model.sessions = [Self.longSession(turns: 3)]
         model.scheduleSave()
         for _ in 0..<400 where !FileManager.default.fileExists(atPath: storage.path) { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertEqual(try Data(contentsOf: storage), try encoder.encode(model.sessions))
+        XCTAssertEqual(try XCTUnwrap(RegistryWriter.read(storage)).sessions, model.sessions)
     }
 
-    /// A save that waits is written after a slower one asked for before it, never under it:
-    /// the registry on disk is the last one asked for.
-    func testWritesKeepTheOrderTheyWereAskedIn() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NotchCompanionTests.performance.\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("sessions.json")
-        let writer = RegistryWriter(url: url)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let long = [Self.longSession(turns: 400)], short = [CompanionSession(id: "short")]
-        for _ in 0..<3 {
-            writer.writeLater(long) { _ in }
-            try writer.write(short)
-            XCTAssertEqual(try Data(contentsOf: url), try encoder.encode(short))
-            writer.writeLater(short) { _ in }
-            try writer.write(long)
-            XCTAssertEqual(try Data(contentsOf: url), try encoder.encode(long))
+    /// Another session's stream pushes the save back with every event, but not past a few seconds.
+    @MainActor func testADraftIsSavedWhileAnotherSessionStreams() async throws {
+        let (model, storage) = fixture()
+        defer { cleanUp(model, storage) }
+        model.draft = "Do not lose this"
+        for _ in 0..<70 {
+            model.scheduleSave()
+            try await Task.sleep(for: .milliseconds(100))
         }
+        XCTAssertEqual(try XCTUnwrap(RegistryWriter.read(storage)).sessions.first?.draft, "Do not lose this")
     }
 
     /// The transcript asks whether a message is blank for every message it holds; the test

@@ -37,7 +37,7 @@ import SwiftUI
     private var preferences: UserDefaults!
     private var suite: String!
     private var storage: URL { folder.appendingPathComponent("sessions.json") }
-    private var saved: CompanionSession { get throws { try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))[0] } }
+    private var saved: CompanionSession { get throws { try XCTUnwrap(RegistryWriter.read(storage)).sessions[0] } }
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("composer-flow-\(UUID().uuidString)")
@@ -447,7 +447,7 @@ import SwiftUI
         XCTAssertNil(model.current?.planReadyTurnID)
         XCTAssertEqual(try saved.planReadyDismissedTurnID, "turn")
 
-        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storage)) as? [[String: Any]]).first!
+        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
         row["prePlanPermissionMode"] = "futureMode"
         XCTAssertNil(try JSONDecoder().decode(CompanionSession.self, from: JSONSerialization.data(withJSONObject: row)).prePlanPermissionMode)
         row.removeValue(forKey: "prePlanPermissionMode")

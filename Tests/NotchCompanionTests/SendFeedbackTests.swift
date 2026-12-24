@@ -114,7 +114,7 @@ struct SendComposerFixture: View {
             await model.send(queue: true)
             XCTAssertEqual(model.draft, "")
             XCTAssertEqual(model.current?.attachments, [])
-            let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))[0]
+            let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions[0]
             XCTAssertEqual(saved.queuedSends.map(\.text), ["After the current task"], runtime.title)
             XCTAssertEqual(saved.queuedSends.first?.attachments, [file])
             XCTAssertTrue(transport.calls.isEmpty)
@@ -187,7 +187,7 @@ struct SendComposerFixture: View {
         let id = try XCTUnwrap(model.current?.queuedSends.first?.id)
         model.cancelQueuedSend(id)
         XCTAssertTrue(model.current!.queuedSends.isEmpty)
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))[0]
+        let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions[0]
         XCTAssertTrue(saved.queuedSends.isEmpty)
     }
 
@@ -321,7 +321,7 @@ struct SendComposerFixture: View {
         let message = try XCTUnwrap(model.current?.stagedSubmission?.message)
         XCTAssertEqual(visibleMessages(model.current!), [message])
         XCTAssertTrue(model.current!.messages.isEmpty, "Native history remains separate until submission")
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))[0]
+        let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions[0]
         XCTAssertEqual(saved.stagedSubmission?.draft, "Send now")
         XCTAssertEqual(saved.stagedSubmission?.attachments, [file])
         await model.send()
