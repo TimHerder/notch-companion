@@ -142,3 +142,24 @@ final class EyeMotionTests: XCTestCase {
         XCTAssertEqual(eyes(0.4, reducedMotion: true), EyeExpression())
     }
 }
+
+/// The eyes' timeline ticks at 60 Hz for as long as the app runs, so a frame that looks like
+/// the last one must also be equal to it.
+final class StillEyesTests: XCTestCase {
+    private func figure(_ mood: CompanionMood, at time: TimeInterval, pointer: CGSize = .zero) -> EyesFigure {
+        EyesDrawing(expansion: 0, mood: mood, previousMood: mood, sinceMood: 100 + time, sinceGlance: 100, sinceAttach: 100,
+                    time: time, receiving: 0, pointer: pointer, blink: CGFloat(MascotMotion.blinkAmount(at: time)),
+                    reducedMotion: false).figure(expanded: false)
+    }
+
+    func testEyesAreDrawnAgainOnlyWhenTheyLookDifferent() {
+        let second = stride(from: 1.0, to: 2.0, by: 1.0 / 60.0)
+        XCTAssertEqual(Set(second.map { figure(.ready, at: $0).height }).count, 1)
+        XCTAssertTrue(second.allSatisfy { figure(.ready, at: $0) == figure(.ready, at: 1) }, "Resting between blinks is one drawing.")
+        XCTAssertNotEqual(figure(.ready, at: 0.12), figure(.ready, at: 1), "A blink is drawn.")
+        XCTAssertNotEqual(figure(.ready, at: 1, pointer: CGSize(width: 1, height: 0)), figure(.ready, at: 1), "So is a gaze that moves.")
+        let breath = stride(from: 0, to: 4.2, by: 1.0 / 60.0).map { figure(.sleeping, at: $0).dy }
+        XCTAssertLessThan(zip(breath, breath.dropFirst()).filter { $0 != $1 }.count, 50, "A slow breath needs far fewer drawings than its 252 frames.")
+        XCTAssertGreaterThan(breath.max()! - breath.min()!, 1, "It still moves as far as before.")
+    }
+}

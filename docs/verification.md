@@ -198,7 +198,10 @@ private development hasn't been re-run against this source snapshot. Known limit
   delta in another session 56 → 5–8 ms, a delta in the session shown 103 → 14
   ms, and a save of a 52 MB registry after one session changed 564 → 15 ms;
   scrolling itself stayed at about 8 ms. That is not a frame rate: nothing was
-  measured on the physical notch, in the running app or with Instruments. One
+  measured on the physical notch, in the running app or with Instruments. The
+  closed notch at rest (2026-12-24): the real host with a mock transport over
+  217 sessions used 9–10% of one core before and 4.5–5% after its tick and its
+  eyes stopped repeating unchanged work, awake and dozing alike. One
   hosted test checks that the transcript is drawn again for a turn unfolding
   and a new message, not for each value it reads from the model.
 - Scheduled tasks and PR watch: schedule arithmetic (DST in both directions,

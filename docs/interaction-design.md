@@ -122,7 +122,10 @@ on-device speech the two dictation shortcuts are neither registered nor shown. P
 (empty data = off).
 
 Gaze and blink are continuous, sampled at 60 Hz; one 18 ms exponential filter
-eases gaze, with no second SwiftUI spring. Tracking reaches 1,200 points; the
+eases gaze, with no second SwiftUI spring. A frame that looks like the last one
+is not drawn again, with positions snapped to an eighth of a Retina pixel, and
+the dots and mood that tick reads are worked out again only after a change to
+sessions, requests or the selection. Tracking reaches 1,200 points; the
 expression/blink range is 140 points, and hover-to-open still requires entering
 the resting band. Expression changes blend over 220 ms. An approaching file widens the
 eyes; avoid large idle bounces. Expanded attention uses fixed directions toward

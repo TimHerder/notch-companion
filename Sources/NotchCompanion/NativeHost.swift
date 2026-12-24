@@ -652,9 +652,8 @@ final class NativeHost: NSObject, NSMenuDelegate, NSWindowDelegate {
     /// Work, questions, announcements, a nearby pointer or an open notch keep
     /// the eyes awake; otherwise they doze off after a quiet spell.
     private func updateDrowsiness(now: TimeInterval) {
-        let mood = CompanionMood.resolve(overall: model.overallState, current: model.current)
         let engaged = model.hovering || model.expanded || model.glancing || model.asking || announcing || staging || model.announcement != nil
-            || !mood.canDoze || model.receivingFile || !dragSources.isEmpty
+            || !model.companionMood.canDoze || model.receivingFile || !dragSources.isEmpty
         if engaged { lastEngagement = now }
         let drowsy = now < bootWakeAt || now - lastEngagement >= Self.dozeDelay
         if model.drowsy != drowsy { model.drowsy = drowsy }
