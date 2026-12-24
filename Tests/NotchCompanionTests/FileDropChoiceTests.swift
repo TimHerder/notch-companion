@@ -64,7 +64,7 @@ final class FileDropChoiceTests: XCTestCase {
         XCTAssertEqual(model.page, .session)
         XCTAssertTrue(transport.requests.isEmpty, "Attaching must not start a runtime or submit a prompt.")
         XCTAssertEqual(try String(contentsOf: file), "Keep the original file.")
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: folder.appendingPathComponent("sessions.json")))
+        let saved = try XCTUnwrap(RegistryWriter.read(folder.appendingPathComponent("sessions.json"))).sessions
         XCTAssertEqual(saved.first?.attachments.map(\.url), [file])
     }
 

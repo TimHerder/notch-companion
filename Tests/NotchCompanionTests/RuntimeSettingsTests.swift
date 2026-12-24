@@ -113,7 +113,7 @@ private final class RuntimeSettingsFixture {
         XCTAssertEqual(transport.disconnects, 0)
         XCTAssertEqual(transport.connects, 0)
         XCTAssertEqual(transport.requests, 0)
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: fixture.storage))
+        let saved = try XCTUnwrap(RegistryWriter.read(fixture.storage)).sessions
         XCTAssertEqual(saved.first?.profileID, selected.path)
         XCTAssertEqual(try Data(contentsOf: config), configBefore)
         XCTAssertEqual(UserDefaults.standard.string(forKey: RuntimeLocation.hermesProfile.rawValue), standardBefore)
@@ -124,7 +124,7 @@ private final class RuntimeSettingsFixture {
         try model.setRuntimeLocation(.hermesProfile, path: nil, defaults: fixture.defaults)
         XCTAssertNil(RuntimeLocation.hermesProfile.saved(in: fixture.defaults))
         XCTAssertEqual(model.current?.profileID, RuntimeRoute.defaultProfile(.hermes, defaults: fixture.defaults))
-        let reset = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: fixture.storage))
+        let reset = try XCTUnwrap(RegistryWriter.read(fixture.storage)).sessions
         XCTAssertEqual(reset.first?.profileID, model.current?.profileID)
         XCTAssertEqual(transport.disconnects, 0)
     }
@@ -159,7 +159,7 @@ private final class RuntimeSettingsFixture {
             XCTAssertEqual(transport.disconnects, 0, name)
             XCTAssertEqual(transport.requests, 0, name)
             model.shutdown()
-            let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: storage))
+            let saved = try XCTUnwrap(RegistryWriter.read(storage)).sessions
             XCTAssertEqual(saved.first?.profileID, "/pinned-profile", name)
             XCTAssertEqual(saved.first?.modelOverride, session.modelOverride, name)
             XCTAssertEqual(saved.first?.runtimeInfo, session.runtimeInfo, name)

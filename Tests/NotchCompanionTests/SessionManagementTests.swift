@@ -236,7 +236,7 @@ final class SessionManagementTests: XCTestCase {
         XCTAssertEqual(model.current?.pendingSubmission, pending)
         XCTAssertEqual(model.draft, "Next draft")
         model.shutdown()
-        let restored = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))
+        let restored = try XCTUnwrap(RegistryWriter.read(file)).sessions
         XCTAssertEqual(restored.first?.pendingSubmission, pending)
         XCTAssertEqual(restored.first?.storedID, "native-claude-session")
         XCTAssertEqual(restored.first?.latestResponse, "Old connection error")
@@ -302,7 +302,7 @@ final class SessionManagementTests: XCTestCase {
         XCTAssertFalse(model.visibleSessions.contains(where: { $0.id == id }))
         model.sessionFilter = .unread
         XCTAssertEqual(model.visibleSessions.map(\.id), [id])
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))
+        let saved = try XCTUnwrap(RegistryWriter.read(file)).sessions
         XCTAssertTrue(saved.first(where: { $0.id == id })!.isArchived)
         XCTAssertTrue(saved.first(where: { $0.id == id })!.hasUnreadCompletion)
         model.restoreSession(id)

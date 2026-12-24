@@ -433,7 +433,7 @@ final class SessionIndicatorTests: XCTestCase {
         model.sessions.append(CompanionSession(id: "second", state: .finished, messages: [ChatMessage(role: "assistant", text: "Other answer")]))
         XCTAssertEqual(model.unreadResultCount, 2)
         model.markAllAsRead()
-        let saved = try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))
+        let saved = try XCTUnwrap(RegistryWriter.read(file)).sessions
         XCTAssertEqual(saved, model.sessions)
         let restored = AppModel(storageURL: file, playsSounds: false, client: StatusTestTransport())
         defer { restored.shutdown() }

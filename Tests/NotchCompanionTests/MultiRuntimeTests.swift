@@ -52,7 +52,7 @@ import XCTest
         XCTAssertEqual(model.sessions.count, 2)
         XCTAssertEqual(model.sessions[1].draft, "unsent")
         model.shutdown()
-        XCTAssertEqual(try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file))[1].runtime, unknown)
+        XCTAssertEqual(try XCTUnwrap(RegistryWriter.read(file)).sessions[1].runtime, unknown)
     }
 
     func testStartupDoesNotLaunchAnyAdapterAndOnlySelectedRouteConnects() async throws {
@@ -204,7 +204,7 @@ import XCTest
         model.sessions = [CompanionSession(id: "local", runtimeID: "live", storedID: "native", runtime: .opencode, draft: "keep this")]
         model.currentID = "local"
         model.receive("runtime.activity_unverified", payload: ["session_id": "live", "message": "Check children in native OpenCode"])
-        XCTAssertEqual(try JSONDecoder().decode([CompanionSession].self, from: Data(contentsOf: file)).first?.nativeActivityUnverified,
+        XCTAssertEqual(try XCTUnwrap(RegistryWriter.read(file)).sessions.first?.nativeActivityUnverified,
                        "Check children in native OpenCode", "The protection must persist immediately, before a crash")
         model.receive("approval.request", payload: ["session_id": "live", "request_id": "child-request", "choices": ["deny"]])
         model.receive("message.complete", payload: ["session_id": "live", "text": "Parent response", "status": "complete"])
