@@ -100,6 +100,16 @@ private development hasn't been re-run against this source snapshot. Known limit
   hosting, and the adapter's request fields against its wire contracts. Not yet
   checked: a live prompt, and a real credential-hook plugin (an offline fixture
   plugin only).
+- Hermes 1.0.8 (2026-12-24): checked against the installed 1.0.8 in a sandboxed
+  throwaway profile, with a loopback stub answering as the model, so no live
+  model prompt. With a second gateway running on the same profile, chats stayed in
+  the protected frontend: create, resume, model and effort, prompt, approval,
+  question, steer, interrupt, undo, compress, delegation tools and the platform
+  hint. The same launcher also ran a turn on the 0.23.4 source. The Claude
+  subscription plugin stays refused, by name, with its real code. Refusing an
+  unknown relay is covered by fakes only. Not yet checked: a live prompt, the
+  user's own profile, and the app window itself. `persistent` effort was seen
+  refused on an unflagged model; no flagged model was tried.
 - OpenClaw: delegation hosting through a role-`node` Gateway connection is
   covered by a fake-Gateway fixture only (OpenClaw isn't installed). Node
   pairing, command approval and the agent's `sessionKey` form are unverified.

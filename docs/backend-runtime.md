@@ -465,7 +465,13 @@ stores, reread after owner renewal and never refreshed here. Supported: native
 API-key providers, named custom endpoints, keyless/local endpoints and read-only
 Hermes Codex OAuth. Declined until a reviewed adapter exists: other OAuth,
 Copilot token exchange, cloud SDK credential chains (Bedrock, Vertex, Entra),
-external-process providers and Codex subprocess transport. Hermes 0.23
+external-process providers and Codex subprocess transport. That includes
+Hermes's Claude subscription plugin
+(`claude-subscription-directsdk-experimental`): its loopback relay runs inside
+the Hermes process and forwards Claude Code's `Authorization` header itself, so
+this frontend would hold that login's token. It also runs `claude update`, and
+the sandbox denies the login file its Claude Code may need to rewrite. The refusal
+names the provider. Hermes 0.23
 builds move Copilot and similar logins into provider plugins. A plugin that
 fills Hermes's credential or refresh hooks, or any added plugin that isn't
 API-key based, is registered as an inert entry without its callbacks; this also
@@ -487,7 +493,13 @@ session databases, logs and memory stay writable. The worker never sets
 `HERMES_DESKTOP`, removes inherited Hermes/Codex frontend identity, and uses a
 parent ownership pipe so a dead companion leaves no frontend; the same pipe
 carries the delegation tools and per-session bindings. Only its own
-process is terminated; the messaging gateway is never restarted or stopped. The
+process is terminated; the messaging gateway is never started, restarted or
+stopped. Hermes 1.0 relays `serve` chats to that gateway by default (starting
+one if none runs), which would leave the guards, delegation tools and sandbox
+behind. The launcher keeps them in this frontend by switching only its own
+process to Hermes's `legacy` sessions mode; the profile's `dashboard.sessions`
+is untouched. Builds before 1.0 have no relay, and a build whose relay lacks the
+known switch is refused with an authored message. The
 launcher refuses to run with automatic session archiving, managed local-model
 service ownership or dashboard turn isolation enabled, without changing those
 preferences. Startup diagnostics are authored; backend logs, transport
@@ -691,7 +703,8 @@ their native effort.
   Model and effort go on `turn/start`. A configured context limit shown in
   Settings is not a claim about the active window.
 - **Hermes:** `model.options`, with the launcher adding the installed
-  `VALID_REASONING_EFFORTS` and honoring per-model reasoning capabilities.
+  `VALID_REASONING_EFFORTS` and honoring per-model reasoning capabilities;
+  `persistent` is offered only on a model flagged `persistent_reasoning`.
   Choices are restricted to the configured provider, which is pinned explicitly
   (bare names can auto-route to an unauthenticated aggregator). Before
   switching, poll `session.activate` with `omit_messages` until `info` is not

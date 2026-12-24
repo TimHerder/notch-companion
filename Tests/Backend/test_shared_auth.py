@@ -113,7 +113,7 @@ try:
                 try:
                     resolve(requested=requested)
                 except auth.AuthError as error:
-                    assert "not supported" in error.notch_message, error
+                    assert f"'{name}' is not supported" in error.notch_message, error.notch_message
                 else:
                     raise AssertionError("A plugin login escaped the guard: " + requested)
             assert models._catalog_fetcher(name) is None and not models._profile_live_catalog(name)
@@ -201,8 +201,8 @@ class SharedAuthTests(unittest.TestCase):
         self.assertEqual(result["provider"], "openrouter")
 
     def test_native_auto_detects_env_provider(self):
-        result = self.run_case({"provider": "auto", "default": "test-model"}, env="GEMINI_API_KEY=offline-google-key\n", expected_key="offline-google-key")
-        self.assertEqual(result["provider"], "gemini")
+        result = self.run_case({"provider": "auto", "default": "test-model"}, env="DEEPSEEK_API_KEY=offline-static-key\n", expected_key="offline-static-key")
+        self.assertEqual(result["provider"], "deepseek")
 
     def test_anthropic_api_key_has_no_claude_login_requirement(self):
         result = self.run_case({"provider": "anthropic", "default": "test-model"}, env="ANTHROPIC_API_KEY=sk-ant-api03-offline-fixture\n", expected_key="sk-ant-api03-offline-fixture")

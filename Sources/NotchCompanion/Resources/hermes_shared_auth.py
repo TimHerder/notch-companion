@@ -19,7 +19,8 @@ class SharedAuthError(RuntimeError):
     """An authored, credential-free diagnostic safe to show in the companion."""
 
 
-UNSUPPORTED = "This Hermes authentication method is not supported by the companion yet. Choose an API-key provider or an externally managed local endpoint with 'hermes model', or use Hermes directly."
+ALTERNATIVES = "Choose an API-key provider or an externally managed local endpoint with 'hermes model', or use Hermes directly."
+UNSUPPORTED = "This Hermes authentication method is not supported by the companion yet. " + ALTERNATIVES
 RENEW_CODEX = "Hermes Codex sign-in needs renewal or cannot be read. Renew it in your existing Hermes, then reconnect. The companion never refreshes that login."
 NO_PROVIDER = "Hermes has no usable provider credentials. Complete 'hermes model' in your existing Hermes profile, then reconnect. API keys can stay in that profile's .env or credential store."
 NO_REFRESH = "The companion cannot refresh your existing Hermes login. Renew it in Hermes, then reconnect."
@@ -228,7 +229,7 @@ def install_authentication_guard():
         if provider not in ("openai-codex", "openrouter", "custom") and (
             not config or config.auth_type != "api_key" or config.id == "copilot" or declined(config.id)
         ):
-            fail()
+            fail(f"Hermes provider '{provider}' is not supported by the companion yet because of how it signs in. {ALTERNATIVES}")
         return provider
 
     _replace_aliases(original_provider, resolve_provider)

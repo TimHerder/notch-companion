@@ -48,6 +48,38 @@ class SharedFrontendTests(unittest.TestCase):
         with patch.dict(sys.modules, {"agent": None, "agent.prompt_builder": None}):
             frontend.install_surface_hint()
 
+    def keep_sessions(self, relay=None, version="1.0.8"):
+        cli = ModuleType("hermes_cli")
+        cli.__version__ = version
+        modules = {"hermes_cli": cli, "hermes_cli.web_server_session_relay": relay}
+        with patch.dict(sys.modules, modules), patch.object(frontend.importlib.util, "find_spec", return_value=relay):
+            frontend.keep_sessions_in_process()
+
+    def test_chats_stay_in_this_process_instead_of_the_gateway(self):
+        relay = ModuleType("hermes_cli.web_server_session_relay")
+        relay.LEGACY = "legacy"
+        relay.sessions_mode = lambda load=None: "gateway"
+        relay._relay_wanted = lambda app: relay.sessions_mode() == "gateway"
+        self.keep_sessions(relay)
+        self.assertFalse(relay._relay_wanted(None))
+        self.assertEqual(relay.sessions_mode(lambda: {"dashboard": {"sessions": "gateway"}}), "legacy")
+        self.keep_sessions(version="0.23.4")  # no relay before 1.0
+
+    def test_unknown_gateway_relay_fails_closed(self):
+        native = {"LEGACY": "legacy", "sessions_mode": lambda: "gateway", "_relay_wanted": lambda app: False}
+        # Renamed names, a decision that no longer asks sessions_mode, and a moved module.
+        for missing in native:
+            relay = ModuleType("hermes_cli.web_server_session_relay")
+            vars(relay).update({key: value for key, value in native.items() if key != missing})
+            with self.subTest(missing=missing), self.assertRaisesRegex(RuntimeError, "messaging gateway"):
+                self.keep_sessions(relay)
+        relay = ModuleType("hermes_cli.web_server_session_relay")
+        vars(relay).update({**native, "_relay_wanted": lambda app: True})
+        with self.assertRaisesRegex(RuntimeError, "messaging gateway"):
+            self.keep_sessions(relay)
+        with self.assertRaisesRegex(RuntimeError, "messaging gateway"):
+            self.keep_sessions(version="1.1.0")
+
     def test_normal_shared_profile_allowed(self):
         frontend.validate_configuration({})
         frontend.validate_configuration({"dashboard": {"turn_isolation": False}, "memory": {"enabled": True}})

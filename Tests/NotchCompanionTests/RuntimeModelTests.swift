@@ -120,6 +120,10 @@ import XCTest
                 "mandatory": ["reasoning": true, "can_disable_reasoning": false], "plain": ["reasoning": false]]]]])
         XCTAssertEqual(hermes.models[0].reasoningEfforts, ["high"])
         XCTAssertTrue(hermes.models[1].reasoningEfforts.isEmpty)
+        // Hermes 1.0 lists "persistent" for every model but accepts it only on those flagged for it.
+        let persistent = RuntimeModelCatalog.hermes(["provider": "native", "model": "flagged", "reasoning_efforts": ["high", "persistent"], "providers": [
+            ["slug": "native", "models": ["flagged", "other"], "capabilities": ["flagged": ["persistent_reasoning": true]]]]])
+        XCTAssertEqual(persistent.models.map(\.reasoningEfforts), [["high", "persistent"], ["high"]])
     }
 
     func testHermesEffortIsValidatedAndAppliedToSessionOnlyAfterModel() async throws {
