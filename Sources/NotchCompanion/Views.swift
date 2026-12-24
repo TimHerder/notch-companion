@@ -932,6 +932,10 @@ struct SettingsContent: View {
                     Toggle("Resume automatically after limit resets", isOn: $model.resumeAutomatically).toggleStyle(NotchSwitchStyle())
                         .help("When a turn stops at an account limit with a known reset, send “\(QueuedSend.resumeText)” at the reset, unless you send something first. Codex and Claude Code report limits.")
                 }
+                SettingsRow("Keep the Mac awake while agents work", symbol: "cup.and.saucer.fill", tint: .brown, divider: true) {
+                    Toggle("Keep the Mac awake while agents work", isOn: $model.keepAwake).toggleStyle(NotchSwitchStyle())
+                        .help("Hold off idle sleep during a turn, on battery too. The display still sleeps, a turn waiting for you does not count, and closing the lid still sleeps the Mac.")
+                }
                 SettingsRow("Outside MCP clients", symbol: "point.3.connected.trianglepath.dotted", tint: .purple, divider: true) {
                     Toggle("Outside MCP clients", isOn: $model.outsideClientsEnabled).toggleStyle(NotchSwitchStyle())
                         .help("Let MCP clients on this Mac read your sessions and send to them, with a token you create. Only on 127.0.0.1; never approvals.")

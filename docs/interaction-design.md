@@ -322,7 +322,11 @@ finger direction counts regardless of natural scrolling, each gesture acts once
 and momentum never acts. **Haptic feedback** (default on) taps a Force Touch
 trackpad when the glance opens under the pointer, a swipe lands, or a dragged
 file crosses between drop targets. **Open at login** registers a login item and
-links to System Settings when macOS needs approval.
+links to System Settings when macOS needs approval. **Keep the Mac awake while
+agents work** (`notch.keepAwake`, on by default) holds off idle sleep during a
+turn, a child's included, and for a minute after it. A turn that waits for you
+or has reported nothing for an hour does not hold it. The display still sleeps,
+and closing the lid still sleeps the Mac.
 
 ## Island delight
 

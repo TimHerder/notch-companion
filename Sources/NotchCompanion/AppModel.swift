@@ -213,6 +213,13 @@ final class AppModel: ObservableObject {
     @Published var resumeAutomatically = false {
         didSet { preferences.set(resumeAutomatically, forKey: Self.resumeAutomaticallyKey) }
     }
+    /// Settings → Keep the Mac awake while agents work.
+    @Published var keepAwake = true {
+        didSet { preferences.set(keepAwake, forKey: Self.keepAwakeKey); updateKeepAwake() }
+    }
+    var awakeUntil = Date.distantPast
+    /// Held while the Mac is kept from idle sleep.
+    var awakeActivity: NSObjectProtocol?
     /// Each session's Commit, Push and Open pull request state, shared by the notch and full window.
     var gitActionControllers: [String: GitActionsController] = [:]
     /// Scheduled tasks, saved beside the session registry.
@@ -446,6 +453,7 @@ final class AppModel: ObservableObject {
         showPermissionModes = preferences.bool(forKey: "notch.showPermissionModes")
         showUsage = preferences.bool(forKey: "notch.showUsage")
         resumeAutomatically = preferences.bool(forKey: Self.resumeAutomaticallyKey)
+        keepAwake = preferences.object(forKey: Self.keepAwakeKey) as? Bool ?? true
         showSnapShot = preferences.bool(forKey: "notch.showSnapShot")
         showDictation = preferences.object(forKey: "notch.showDictation") as? Bool ?? true
         dictationLanguage = preferences.string(forKey: Dictation.languageKey)
@@ -887,6 +895,7 @@ final class AppModel: ObservableObject {
         // A hold in progress is dropped, never sent while quitting.
         asking = false
         dictation.cancel()
+        releaseKeepAwake()
         persistTask?.cancel(); snoozeTimer?.cancel(); worktreeTimer?.cancel(); resumeTimer?.cancel(); stopAutomations(); save(); client.disconnect(); delegationServer.stop()
     }
 
