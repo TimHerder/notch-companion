@@ -222,7 +222,7 @@ extension AppModel {
     /// authenticated before its token was revoked, or the setting turned off, stops.
     func checkOutsideAccess(_ caller: DelegationCaller) throws {
         guard caller.client != nil else { return }
-        guard outsideClientsEnabled else { throw DelegationFailure("capability_denied", "Outside MCP clients are turned off in Notch Companion's settings.") }
+        guard outsideClientsEnabled else { throw DelegationFailure("capability_denied", "“Let other apps use your sessions” is turned off in Notch Companion's settings.") }
         guard !Task.isCancelled, outsideClients.contains(where: { "outside:" + $0.id == caller.sessionID }) else {
             throw DelegationFailure("capability_denied", "This client's token was revoked.")
         }

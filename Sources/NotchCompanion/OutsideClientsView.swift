@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings → Outside MCP clients, below its switch: the endpoint, each
+/// Settings → Let other apps use your sessions, below its switch: the endpoint, each
 /// client's token (shown once) and copyable configuration snippets.
 struct OutsideClientsSettingsView: View {
     @ObservedObject var model: AppModel
@@ -11,7 +11,7 @@ struct OutsideClientsSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("MCP clients on this Mac, such as Claude Desktop, Codex or Cursor, can list and read your sessions, send to them and start new ones, with a token you create. They cannot delegate, stop or change a session, or answer questions and approvals.")
+            Text("Any app on this Mac that can use MCP servers, such as Claude Desktop, Codex or Cursor. With a token it can read your sessions, send to them and start new ones. It cannot stop or change a session, or answer questions and approvals.")
                 .fixedSize(horizontal: false, vertical: true)
             if let url = model.outsideURL {
                 row {

@@ -118,6 +118,10 @@ import XCTest
         XCTAssertEqual(reached.kind, ChatMessage.goalReached)
         XCTAssertTrue(reached.isSessionMarker)
         XCTAssertEqual(reached.text, "Fixed the last one.")
+        // The transcript shows the goal and the answers; what the agent is told stays out of it and in the saved history.
+        XCTAssertEqual(shown(try XCTUnwrap(model.current)), ["All tests pass", "Fixed two tests; one left.", "Continuing toward the goal", "Fixed the last one.", "Goal reached"])
+        XCTAssertEqual(model.current?.messages.last { $0.role == "assistant" }?.text, "Fixed the last one.\n\nGOAL COMPLETE")
+        XCTAssertEqual(SessionDigest.answer(try XCTUnwrap(model.current)), "Fixed the last one.")
         try await settle()
         XCTAssertEqual(transport.prompts.count, 2, "Nothing more is sent")
         XCTAssertTrue(model.current?.queuedSends.isEmpty == true)
@@ -134,10 +138,62 @@ import XCTest
         XCTAssertEqual(transport.prompts.count, 2)
         XCTAssertEqual(goal?.pause, .cap)
         XCTAssertEqual(goal?.pauseText, "Goal paused after 2 turns")
+        XCTAssertEqual(goal?.pauseReason, "Paused after 2 turns")
         model.resumeGoal(id)
         XCTAssertEqual(goal?.limit, 4)
         try await endTurn("More.", after: 3)
-        XCTAssertEqual(goal?.progress, "4/4")
+        XCTAssertEqual(goal.map { [$0.turns, $0.limit] }, [4, 4])
+    }
+
+    /// Every message row of the transcript, folded or not.
+    private func shown(_ session: CompanionSession) -> [String] {
+        func texts(_ item: ConversationTimelineItem) -> [String] {
+            switch item {
+            case .message(let message), .commentary(let message): return [message.text]
+            case .work(let work): return work.entries.flatMap(texts)
+            default: return []
+            }
+        }
+        return ConversationTimeline.build(session: session).flatMap(texts)
+    }
+
+    private func session(_ rows: [(role: String, text: String, kind: String?)]) -> CompanionSession {
+        var session = CompanionSession(id: "goal", title: "Work")
+        session.messages = rows.enumerated().map { index, row in
+            ChatMessage(id: "m\(index)", role: row.role, text: row.text, createdAt: Date(timeIntervalSince1970: Double(index)), kind: row.kind)
+        }
+        return session
+    }
+
+    func testOnlyTheAnswerThatCompletedAGoalLosesItsMarker() {
+        let goal = SessionGoal(objective: "Goal: two parts\n\nWork toward this goal across turns.\n\nThen ship", cap: 3, limit: 3)
+        for answer in ["GOAL COMPLETE", "Status:\nGOAL COMPLETE", "I will write GOAL COMPLETE at the end."] {
+            XCTAssertEqual(shown(session([("user", goal.startText, nil), ("assistant", answer, nil)])), [goal.startText, answer], "No goal was set here")
+        }
+        // The same words from an earlier answer, before the goal, stay too.
+        let code = "    let ready = true\n\nEverything passes.  \n\nGOAL COMPLETE\n"
+        XCTAssertEqual(shown(session([
+            ("user", "Say it", nil), ("assistant", "Status:\nGOAL COMPLETE", nil),
+            ("user", goal.startText, ChatMessage.goal), ("assistant", code, nil), ("system", "Everything passes.", ChatMessage.goalReached),
+            ("user", "Again", nil), ("assistant", "GOAL COMPLETE", nil)])),
+            ["Say it", "Status:\nGOAL COMPLETE", goal.objective, "    let ready = true\n\nEverything passes.", "Goal reached", "Again", "GOAL COMPLETE"])
+        // An answer that is only the marker leaves just Goal reached.
+        XCTAssertEqual(shown(session([("user", goal.startText, ChatMessage.goal), ("assistant", "GOAL COMPLETE", nil), ("system", "", ChatMessage.goalReached)])),
+                       [goal.objective, "Goal reached"])
+    }
+
+    func testFindAndSessionSearchSeeOnlyWhatTheTranscriptShows() {
+        let goal = SessionGoal(objective: "Every snapshot test passes", cap: 3, limit: 3)
+        let session = session([("user", goal.startText, ChatMessage.goal), ("assistant", "One left.", nil), ("user", goal.continueText, ChatMessage.goal),
+                               ("assistant", "Repaired it.\n\nGOAL COMPLETE", nil), ("system", "Repaired it.", ChatMessage.goalReached)])
+        func found(_ query: String) -> [String] { TranscriptFind.matches(query, in: ConversationTimeline.build(session: session)).map(\.id) }
+        XCTAssertEqual(found("snapshot test"), ["message:m0"], "Not again at the follow-up")
+        XCTAssertEqual(found("Repaired"), ["message:m3"])
+        XCTAssertTrue(session.matches("snapshot test") && session.matches("repaired it"))
+        for hidden in ["Work toward this goal across turns", "GOAL COMPLETE", "Reply with"] {
+            XCTAssertEqual(found(hidden), [], hidden)
+            XCTAssertFalse(session.matches(hidden), hidden)
+        }
     }
 
     func testStopFailureAndDisconnectPauseWithoutAFollowUp() async throws {
