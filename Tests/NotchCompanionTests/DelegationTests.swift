@@ -10,6 +10,9 @@ import XCTest
     var steerDelay: Duration?
     /// Runtime IDs whose sends the harness refuses outright.
     var rejectSubmits: Set<String> = []
+    /// Prompts whose whole turn runs before the harness acknowledges them, or loses that acknowledgement.
+    var finishesBeforeReply: Set<String> = []
+    var losesReply = false
     var failNextCreate = false
     var nextResumeError: Error?
     var createDelay: Duration?
@@ -45,6 +48,12 @@ import XCTest
             try? await Task.sleep(for: steerDelay!)
             return [:]
         case "prompt.submit" where rejectSubmits.contains(params["session_id"] as? String ?? ""): throw Rejected()
+        case "prompt.submit" where finishesBeforeReply.contains(params["text"] as? String ?? ""):
+            let session = params["session_id"] as? String ?? ""
+            onEvent?("message.start", ["session_id": session, "role": "assistant"])
+            onEvent?("message.complete", ["session_id": session, "text": "Did it.", "status": "complete"])
+            if losesReply { throw AppError("The connection dropped.") }
+            return [:]
         default: return [:]
         }
     }
@@ -930,6 +939,28 @@ import XCTest
         finish(model, id, text: "Did it.")
         XCTAssertTrue(model.hasActiveWork, "It is on its way again, so Quit waits")
         await eventually { transport.prompts(id).last == "CI failed" && model.current?.queuedSends.isEmpty == true }
+    }
+
+    /// The turn can end before its send is acknowledged; no later event then says to look again.
+    func testAFailedAutomatedMessageGoesOutOnceAfterATurnThatEndedBeforeItsReply() async throws {
+        for losesReply in [false, true] {
+            let (model, transport, _, _) = makeModel()
+            let (id, _) = try await activeParent(model)
+            finish(model, id, text: "Done.")
+            transport.rejectSubmits = ["rt-" + id]
+            model.update(id) { $0.queuedSends = [QueuedSend(id: "watch", text: "CI failed", kind: ChatMessage.pullRequestWatch)] }
+            model.processDelegationWakes()
+            await eventually { model.failedDeliveries == ["watch"] }
+            transport.rejectSubmits = []
+            transport.finishesBeforeReply = ["Next"]
+            transport.losesReply = losesReply
+            let before = transport.prompts(id).count
+            model.draft = "Next"
+            await model.send()
+            await eventually { model.current?.queuedSends.isEmpty == true }
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(Array(transport.prompts(id).dropFirst(before)), ["Next", "CI failed"], "Each once, lost reply: \(losesReply)")
+        }
     }
 
     func testAFailedWakeIsTriedAgainAfterTheNextAcceptedSend() async throws {

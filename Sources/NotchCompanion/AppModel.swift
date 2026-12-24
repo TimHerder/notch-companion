@@ -1856,10 +1856,17 @@ final class AppModel: ObservableObject {
             submittingSessionID = localID
         }
         errorMessage = nil
+        var accepted = false
         defer {
             if background { backgroundSubmissions.remove(localID) } else {
                 submitting = false
                 submittingSessionID = nil
+            }
+            if accepted {
+                // The harness takes messages again, so what failed here is tried again after this turn,
+                // which may already have ended: its last event found this send still under way.
+                failedDeliveries.subtract(session.queuedSends.map(\.id) + delegatedChildren(of: localID))
+                processDelegationWakes()
             }
             scheduleDeferredOperationIfIdle()
         }
@@ -1972,8 +1979,7 @@ final class AppModel: ObservableObject {
             requestedSubmission = true
             _ = try await client.request("prompt.submit", params: ["session_id": sid, "text": prompt, "surface": "hud", "turn_id": turnID])
             confirmSubmission(localID)
-            // The harness takes messages again, so what failed here is tried again after this turn.
-            failedDeliveries.subtract(session.queuedSends.map(\.id) + delegatedChildren(of: localID))
+            accepted = true
             if !background { page = .session; play(.send) }
             save()
             return true
@@ -1995,7 +2001,7 @@ final class AppModel: ObservableObject {
                 let rejected = Self.definitiveRejection(error)
                 // An observed start/completion is authoritative even if the RPC
                 // acknowledgement was lost. Never restore its draft for retry.
-                let accepted = requestedSubmission && appendedTurnID != nil && !uncertain
+                accepted = requestedSubmission && appendedTurnID != nil && !uncertain
                     && sessions.first(where: { $0.id == localID })?.messages.contains(where: { $0.id == appendedTurnID }) == true
                 if !accepted {
                     // No turn will end this send, so a Stop pressed meanwhile stops waiting for one.
