@@ -108,12 +108,112 @@ final class RegistryWriterTests: XCTestCase {
     func testFilesNothingListsAreIgnoredAndClearedAfterADay() throws {
         let sessions = [session("a")]
         try RegistryWriter(url: url).write(sessions)
-        let recent = folder.appendingPathComponent("recent.json"), old = folder.appendingPathComponent("old.json")
-        for file in [recent, old] { try JSONEncoder().encode(session("stray")).write(to: file) }
-        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: old.path)
+        let recent = folder.appendingPathComponent(UUID().uuidString + ".json"), old = folder.appendingPathComponent(UUID().uuidString + ".json")
+        let foreign = folder.appendingPathComponent("notes.json")
+        for file in [recent, old, foreign] { try JSONEncoder().encode(session("stray")).write(to: file) }
+        for file in [old, foreign] { try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: file.path) }
         XCTAssertEqual(RegistryWriter(url: url).load()?.sessions, sessions)
         XCTAssertTrue(FileManager.default.fileExists(atPath: recent.path), "Another running copy may be about to list it.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path), "Only files this writer named are its own to remove.")
+    }
+
+    private var listed: [String] {
+        get throws { try XCTUnwrap((JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["files"] as? [String]) }
+    }
+
+    /// A later layout, or a list with names this writer never gives, is refused before anything is read, saved or removed.
+    func testALaterLayoutIsLeftAlone() throws {
+        try RegistryWriter(url: url).write([session("a")])
+        let file = try XCTUnwrap(files.first)
+        let stray = folder.appendingPathComponent(UUID().uuidString + ".json")
+        try Data("{}".utf8).write(to: stray)
+        for path in [stray.path, folder.appendingPathComponent(file).path] {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: path)
+        }
+        let kept = files
+        for index in [["version": 3, "files": [file]], ["version": 2, "files": [file, file]], ["version": 2, "files": ["../sessions.json"]],
+                      ["version": 2, "files": ["notes.json"]]] as [[String: Any]] {
+            let bytes = try JSONSerialization.data(withJSONObject: index)
+            try bytes.write(to: url)
+            let writer = RegistryWriter(url: url)
+            XCTAssertNil(writer.load(), "\(index)")
+            XCTAssertThrowsError(try writer.write([session("mine")]), "\(index)")
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+            XCTAssertEqual(files, kept)
+        }
+    }
+
+    private struct DiskFailure: Error {}
+
+    /// Whichever step of a save fails, a fresh reader finds the whole save before or after it, the
+    /// caller hears of it, and the next save goes through and leaves no file behind.
+    func testAFailureAtAnyStepLeavesAWholeRegistry() throws {
+        let before = [session("a"), session("b")], after = [session("a", "Changed"), session("b"), session("c")]
+        for single in [false, true] {
+            var step = 0, failed = true
+            while failed {
+                try? FileManager.default.removeItem(at: root)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                if single { try JSONEncoder().encode(before).write(to: url) } else { try RegistryWriter(url: url).write(before) }
+                let old = files
+                let writer = RegistryWriter(url: url)
+                XCTAssertEqual(writer.load()?.sessions, before)
+                var calls = 0
+                writer.flush = { file in
+                    defer { calls += 1 }
+                    if calls == step { throw DiskFailure() }
+                    try RegistryWriter.sync(file)
+                }
+                failed = false
+                do { try writer.write(after) } catch is DiskFailure { failed = true }
+                let found = try XCTUnwrap(RegistryWriter.read(url), "step \(step)")
+                XCTAssertEqual(found.unreadable, [], "step \(step)")
+                XCTAssertTrue(found.sessions == (failed ? before : after) || found.sessions == after, "step \(step)")
+                if failed {
+                    XCTAssertTrue(files.isSuperset(of: old), "The save before stays until this one is known to be on disk, step \(step)")
+                    XCTAssertEqual(RegistryWriter(url: url).load()?.sessions, found.sessions)
+                }
+                writer.flush = RegistryWriter.sync
+                try writer.write(after)
+                XCTAssertEqual(try stored(), after)
+                XCTAssertEqual(files, Set(try listed), "step \(step)")
+                step += 1
+            }
+            XCTAssertGreaterThan(step, 4, "Every step was made to fail once.")
+        }
+    }
+
+    /// Two running copies saving at the same moment: one waits for the other, so no list names a file the other removed.
+    func testOverlappingSavesOfTwoCopiesNeverLoseAFile() throws {
+        try RegistryWriter(url: url).write([session("a"), session("b")])
+        let first = RegistryWriter(url: url), second = RegistryWriter(url: url)
+        _ = first.load(); _ = second.load()
+        let midway = DispatchSemaphore(value: 0), done = DispatchGroup()
+        var order: [String] = []
+        let lock = NSLock()
+        var waited = false
+        first.flush = { file in
+            if !waited { waited = true; midway.signal(); Thread.sleep(forTimeInterval: 0.3) }
+            try RegistryWriter.sync(file)
+        }
+        let mine = [session("a"), session("b", "Mine")], theirs = [session("a", "Theirs"), session("b")]
+        DispatchQueue.global().async(group: done) { try? first.write(mine); lock.withLock { order.append("first") } }
+        midway.wait()
+        DispatchQueue.global().async(group: done) { try? second.write(theirs); lock.withLock { order.append("second") } }
+        done.wait()
+        XCTAssertEqual(order, ["first", "second"])
+        XCTAssertEqual(try stored(), theirs)
+        try first.write(mine)
+        XCTAssertEqual(try stored(), mine, "It writes again what the other copy removed.")
+
+        DispatchQueue.concurrentPerform(iterations: 2) { copy in
+            for round in 0..<25 { try? (copy == 0 ? first : second).write([session("a", "\(copy) \(round)"), session("b"), session("c\(copy)")]) }
+        }
+        let found = try XCTUnwrap(RegistryWriter.read(url))
+        XCTAssertEqual(found.unreadable, [])
+        XCTAssertEqual(found.sessions.count, 3)
+        XCTAssertEqual(files, Set(try listed), "Nothing is left behind either.")
     }
 
     func testOneUnreadableFileCostsOnlyItsSession() throws {

@@ -1,22 +1,28 @@
+import Darwin
 import Foundation
 
 /// The saved session registry: `sessions.json` lists one file per session, in order, in the
 /// `Sessions` folder beside it, so a save writes only the sessions that changed. A changed
-/// session goes to a new file and the list is replaced atomically, so the registry on disk is
-/// always one whole save, also after a crash between two files. One serial queue keeps the
-/// writes in the order they were asked for, so the debounced save can leave the main thread
-/// and a save that must be on disk first still is. A session equal to the one last saved
-/// keeps its file: text replaced by a canonically equivalent form is saved as it was.
+/// session goes to a new file, and one rename then publishes the new list, so the registry on
+/// disk is always one whole save, also after a crash between two files. One serial queue keeps
+/// the writes in the order they were asked for, so the debounced save can leave the main thread
+/// and a save that must be on disk first still is; a lock file does the same for other running
+/// copies of the app. A session equal to the one last saved keeps its file: text replaced by a
+/// canonically equivalent form is saved as it was.
 final class RegistryWriter: @unchecked Sendable {
     /// An object, so a build that expects the earlier array of sessions refuses it and leaves it alone.
     private struct Index: Codable {
-        var version = 2
+        static let version = 2
+        var version = Index.version
         var files: [String]
 
         init(files: [String]) { self.files = files }
-        /// nil for the earlier array, told apart by its first byte: it can be large.
+        /// nil for the earlier array, told apart by its first byte since it can be large, for a
+        /// later layout, and for names this writer never gives.
         init?(_ data: Data) {
-            guard data.first == UInt8(ascii: "{"), let index = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+            guard data.first == UInt8(ascii: "{"), let index = try? JSONDecoder().decode(Self.self, from: data),
+                  index.version == Self.version, Set(index.files).count == index.files.count,
+                  index.files.allSatisfy(RegistryWriter.isOwn) else { return nil }
             self = index
         }
     }
@@ -34,10 +40,12 @@ final class RegistryWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "NotchCompanion.registry", qos: .userInitiated)
     /// Each session as last saved, and its file. Only touched on `queue`, like the rest.
     private var saved: [String: (session: CompanionSession, file: String)] = [:]
-    /// What the list on disk names; nil before the first save, and while it is the earlier single file.
-    private var listed: [String]?
     private var unreadable: [String] = []
-    private var replacesLegacy = false
+    /// A list was published but may not survive a power loss yet; until it does, the files it replaced stay.
+    private var unsettled = false
+    private var replaced: Set<String> = []
+    /// Puts a file, or a folder's entries, on disk. Tests make it fail or wait.
+    var flush: (URL) throws -> Void = RegistryWriter.sync
 
     init(url: URL) { self.url = url }
 
@@ -68,16 +76,15 @@ final class RegistryWriter: @unchecked Sendable {
     /// Reads the registry and remembers what is on disk, so the next save writes only what differs.
     func load() -> Saved? {
         queue.sync {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            // Without the lock it still reads: a registry that cannot be written can be shown.
+            let lock = try? Lock(url)
+            defer { lock?.release() }
             guard let data = try? Data(contentsOf: url) else { return nil }
-            guard let index = Index(data) else {
-                let legacy = Self.legacy(data)
-                replacesLegacy = legacy != nil
-                return legacy
-            }
+            guard let index = Index(data) else { return Self.legacy(data) }
             guard let rows = Self.read(index, in: folder) else { return nil }
             for row in rows { if let session = row.session { saved[session.id] = (session, row.file) } else { unreadable.append(row.file) } }
-            listed = index.files
-            if unreadable.isEmpty { removeStrays(notIn: Set(index.files)) }
+            if lock != nil, unreadable.isEmpty { removeStrays(notIn: Set(index.files)) }
             return Saved(sessions: rows.compactMap(\.session), unreadable: unreadable)
         }
     }
@@ -97,63 +104,134 @@ final class RegistryWriter: @unchecked Sendable {
     private func store(_ sessions: [CompanionSession]) throws {
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let lock = try Lock(url)
+        defer { lock.release() }
+        // Another running copy may have saved since, so the disk says what this save replaces.
+        let current = try published()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var kept: [String: (session: CompanionSession, file: String)] = [:]
         var written: [String] = []
         do {
             var list = try sessions.map { session in
-                // Another running copy of the app may have replaced the file this one still lists.
+                // That copy may also have removed the file this one still remembers.
                 if let entry = saved[session.id], entry.session == session, files.fileExists(atPath: folder.appendingPathComponent(entry.file).path) {
                     kept[session.id] = entry
                     return entry.file
                 }
                 let file = UUID().uuidString + ".json"
                 written.append(file)
-                try encoder.encode(session).write(to: folder.appendingPathComponent(file), options: .withoutOverwriting)
-                try settle(folder.appendingPathComponent(file))
+                try put(try encoder.encode(session), at: folder.appendingPathComponent(file))
                 kept[session.id] = (session, file)
                 return file
             }
             list += unreadable
-            if list != listed {
-                if replacesLegacy { try keepLegacy() }
-                try encoder.encode(Index(files: list)).write(to: url, options: .atomic)
-                // On disk before the files it no longer lists go.
-                try settle(url)
-                for file in Set(listed ?? []).subtracting(list) { try? files.removeItem(at: folder.appendingPathComponent(file)) }
-                listed = list
+            if list != current.files {
+                if current.legacy { try keepLegacy() }
+                if !written.isEmpty { try flush(folder) }
+                try publish(encoder.encode(Index(files: list)))
+                unsettled = true
+                replaced.formUnion(current.files ?? [])
             }
+            replaced.subtract(list)
             saved = kept
         } catch {
-            // A full disk must not also fill up with files nothing lists.
+            // Nothing lists them yet, and a full disk must not also fill up with them.
             for file in written { try? files.removeItem(at: folder.appendingPathComponent(file)) }
+            throw error
+        }
+        // From here the new list is the registry: a failure is reported and tried again by the
+        // next save, and both saves' files stay until the list is known to be on disk.
+        if unsettled {
+            try flush(url.deletingLastPathComponent())
+            unsettled = false
+            for file in replaced { try? files.removeItem(at: folder.appendingPathComponent(file)) }
+            replaced = []
+        }
+    }
+
+    /// The list on disk now. A registry this build cannot read is never replaced.
+    private func published() throws -> (files: [String]?, legacy: Bool) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return (nil, false) }
+        let data = try Data(contentsOf: url)
+        if let index = Index(data) { return (index.files, false) }
+        guard data.first == UInt8(ascii: "[") else {
+            throw AppError("The saved session history is from another version of Notch Companion. It was left untouched.")
+        }
+        return (nil, true)
+    }
+
+    /// The rename is the last step that can fail, so either list is whole and its files exist.
+    private func publish(_ list: Data) throws {
+        let next = url.appendingPathExtension("new")
+        try? FileManager.default.removeItem(at: next)
+        do {
+            try put(list, at: next)
+            guard rename(next.path, url.path) == 0 else { throw Self.posixError() }
+        } catch {
+            try? FileManager.default.removeItem(at: next)
             throw error
         }
     }
 
-    private func settle(_ file: URL) throws {
+    private func put(_ data: Data, at file: URL) throws {
+        try data.write(to: file, options: .withoutOverwriting)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-        let handle = try FileHandle(forWritingTo: file)
-        defer { try? handle.close() }
-        try handle.synchronize()
+        try flush(file)
     }
 
-    /// The single-file registry stays beside its replacement, for going back to an earlier build.
+    static func sync(_ url: URL) throws {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw posixError() }
+        defer { close(descriptor) }
+        guard fsync(descriptor) == 0 else { throw posixError() }
+    }
+
+    private static func posixError() -> Error { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+    /// The single-file registry stays beside its replacement, for going back to an earlier build:
+    /// the first one, and the latest when an earlier build has written another since.
     private func keepLegacy() throws {
-        var backup = url.appendingPathExtension("before-split")
-        if FileManager.default.fileExists(atPath: backup.path) { backup = url.appendingPathExtension("before-split-\(Int(Date().timeIntervalSince1970))") }
-        try FileManager.default.copyItem(at: url, to: backup)
-        replacesLegacy = false
+        let first = url.appendingPathExtension("before-split")
+        guard FileManager.default.fileExists(atPath: first.path) else { return try FileManager.default.copyItem(at: url, to: first) }
+        let copy = url.appendingPathExtension("before-split-latest.new")
+        try? FileManager.default.removeItem(at: copy)
+        try FileManager.default.copyItem(at: url, to: copy)
+        guard rename(copy.path, url.appendingPathExtension("before-split-latest").path) == 0 else { throw Self.posixError() }
     }
 
-    /// Files a crash left before they were listed. A day's grace spares another running copy's save.
+    /// The names this writer gives session files.
+    private static func isOwn(_ file: String) -> Bool {
+        file.hasSuffix(".json") && UUID(uuidString: String(file.dropLast(5)))?.uuidString == String(file.dropLast(5))
+    }
+
+    /// Files a crash left before they were listed.
     private func removeStrays(notIn listed: Set<String>) {
         let contents = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for file in contents where file.pathExtension == "json" && !listed.contains(file.lastPathComponent) {
+        for file in contents where Self.isOwn(file.lastPathComponent) && !listed.contains(file.lastPathComponent) {
             guard let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   date < Date().addingTimeInterval(-86_400) else { continue }
             try? FileManager.default.removeItem(at: file)
         }
+    }
+
+    /// Held while one copy of the app reads or saves. The system releases it when its process ends.
+    private struct Lock {
+        private let descriptor: Int32
+
+        init(_ registry: URL) throws {
+            descriptor = open(registry.appendingPathExtension("lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            guard descriptor >= 0 else { throw RegistryWriter.posixError() }
+            let deadline = Date().addingTimeInterval(5)
+            while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+                guard errno == EWOULDBLOCK || errno == EINTR, Date() < deadline else {
+                    close(descriptor)
+                    throw AppError("Another copy of Notch Companion is using the session history.")
+                }
+                usleep(5_000)
+            }
+        }
+
+        func release() { close(descriptor) }
     }
 }
