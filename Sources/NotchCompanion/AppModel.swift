@@ -680,8 +680,9 @@ final class AppModel: ObservableObject {
         ModelCatalogKey(route: session.route, cwd: session.workspacePath ?? workspacePath)
     }
 
-    func loadModels(for key: ModelCatalogKey, refresh: Bool = false) async {
-        guard !key.route.legacy, !loadingModelCatalogs.contains(key), refresh || modelCatalogs[key] == nil else { return }
+    /// `refresh` makes the harness ask its providers again; `reread` only reads the list it has by now.
+    func loadModels(for key: ModelCatalogKey, refresh: Bool = false, reread: Bool = false) async {
+        guard !key.route.legacy, !loadingModelCatalogs.contains(key), refresh || reread || modelCatalogs[key] == nil else { return }
         guard key.route.runtime.capabilities.modelSelection else {
             modelCatalogErrors[key] = "\(key.route.title) does not expose a native model chooser here. Its configured default is used."
             return
@@ -698,13 +699,14 @@ final class AppModel: ObservableObject {
         defer { if connectGeneration == generation { loadingModelCatalogs.remove(key) } }
         do {
             let result = try await client.request("runtime.models", params: ["runtime": key.route.runtime.rawValue,
-                "profile_id": key.route.profileID, "cwd": key.cwd, "project_trusted": trusted])
+                "profile_id": key.route.profileID, "cwd": key.cwd, "project_trusted": trusted, "refresh": refresh])
             guard connectGeneration == generation else { return }
             guard let catalog = result["catalog"] as? RuntimeModelCatalog else { throw AppError("This runtime did not report its models.") }
             modelCatalogs[key] = catalog
             if let hosts = result["hosts_delegation"] as? Bool { delegationHosting[key.route] = hosts }
         } catch {
-            if connectGeneration == generation { modelCatalogErrors[key] = "Models unavailable. \(error.localizedDescription)" }
+            // A quiet reread that fails leaves the list that is already there.
+            if connectGeneration == generation, refresh || modelCatalogs[key] == nil { modelCatalogErrors[key] = "Models unavailable. \(error.localizedDescription)" }
         }
     }
 

@@ -127,6 +127,35 @@ import XCTest
         model.sessions.first { $0.delegation?.taskID == task as? String }
     }
 
+    func testAModelTwoProvidersShareGoesToTheOneAnAgentNamed() async throws {
+        let (model, _, _, defaults) = makeModel()
+        let (_, caller) = try await activeParent(model)
+        func option(_ provider: String, _ name: String) -> RuntimeModelOption {
+            RuntimeModelOption(choice: RuntimeModelChoice(model: name, provider: provider), title: name, providerTitle: provider.capitalized)
+        }
+        let route = RuntimeRoute(runtime: .codex, profileID: RuntimeRoute.defaultProfile(.codex, defaults: defaults))
+        model.modelCatalogs[ModelCatalogKey(route: route, cwd: model.workspacePath)] = RuntimeModelCatalog(
+            defaultModel: RuntimeModelChoice(model: "shared", provider: "first"),
+            models: [option("first", "shared"), option("second", "shared"), option("second", "only")])
+        let found = try await model.handleDelegationTool(caller, name: "orchestrator_capabilities", arguments: ["search": "second"])
+        let row = try XCTUnwrap((found["runtimes"] as? [[String: Any]])?.first { $0["runtime"] as? String == "codex" })
+        let offered = (row["models"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        XCTAssertEqual(offered, ["second:shared", "second:only"])
+        XCTAssertEqual(row["defaultModel"] as? String, "first:shared")
+        for (name, provider) in [(offered[0], "second"), ("first:shared", "first"), ("only", "second")] {
+            let started = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Use \(name)", "target": ["model": name]])
+            XCTAssertEqual(try XCTUnwrap(child(model, task: started["taskId"])).modelOverride?.provider, provider, name)
+        }
+        let before = model.sessions.count
+        do {
+            _ = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Which one?", "target": ["model": "shared"]])
+            XCTFail("An ambiguous name was guessed")
+        } catch let failure as DelegationFailure {
+            XCTAssertTrue("\(failure)".contains("first:shared, second:shared"), "\(failure)")
+        }
+        XCTAssertEqual(model.sessions.count, before)
+    }
+
     func testStopDuringCatalogPreparationPreventsChildLaunch() async throws {
         for cascade in [true, false] {
             let (model, transport, _, _) = makeModel()

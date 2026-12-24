@@ -19,19 +19,21 @@ spec.loader.exec_module(frontend)
 
 
 class SharedFrontendTests(unittest.TestCase):
-    def test_reasoning_catalog_uses_installed_vocabulary_without_changing_native_payload(self):
+    def test_model_catalog_adds_efforts_and_drops_providers_that_cannot_run_here(self):
         inventory = ModuleType("hermes_cli.inventory")
         constants = ModuleType("hermes_constants")
         constants.VALID_REASONING_EFFORTS = ("low", "high", "future")
-        native = {"model": "test", "providers": []}
+        native = {"model": "test", "providers": [{"slug": "openrouter"}, {"slug": "copilot"}, {"slug": "office", "is_user_defined": True}]}
         inventory.build_model_options_payload = Mock(return_value=native)
         cli = ModuleType("hermes_cli")
         cli.inventory = inventory
         with patch.dict(sys.modules, {"hermes_cli": cli, "hermes_cli.inventory": inventory, "hermes_constants": constants}):
-            frontend.install_reasoning_catalog()
+            frontend.install_model_catalog(lambda provider: provider == "openrouter")
             result = inventory.build_model_options_payload(explicit_only=True)
         self.assertEqual(result["reasoning_efforts"], ["none", "low", "high", "future"])
+        self.assertEqual([row["slug"] for row in result["providers"]], ["openrouter", "office"])
         self.assertNotIn("reasoning_efforts", native)
+        self.assertEqual(len(native["providers"]), 3)
 
     def test_surface_hint_describes_companion_sessions_without_replacing_existing_hints(self):
         builder = ModuleType("agent.prompt_builder")
@@ -137,14 +139,19 @@ class SharedFrontendTests(unittest.TestCase):
         profile = Path("/tmp/hermes-profile").resolve()
         def native_loader(**kwargs):
             os.environ["HERMES_DASHBOARD_SESSION_TOKEN"] = "saved-dashboard-token"
+            os.environ["DISABLE_AUTOUPDATER"] = "0"
             return [profile / ".env"]
+        def pin():
+            os.environ["DISABLE_AUTOUPDATER"] = "1"
         loader.load_hermes_dotenv = native_loader
         with patch.dict(sys.modules, {"hermes_cli": package, "hermes_cli.env_loader": loader}), patch.dict(os.environ, {
             "HERMES_HOME": str(profile), "HERMES_DASHBOARD_SESSION_TOKEN": "process-only-token"}, clear=True):
-            frontend.load_profile_environment(Path("/tmp/source"), profile)
+            frontend.load_profile_environment(Path("/tmp/source"), profile, pin)
             self.assertEqual(os.environ["HERMES_DASHBOARD_SESSION_TOKEN"], "process-only-token")
+            self.assertEqual(os.environ["DISABLE_AUTOUPDATER"], "1", "A saved setting never outlives the load")
             loader.load_hermes_dotenv(project_env=Path("/tmp/source/.env"))
             self.assertEqual(os.environ["HERMES_DASHBOARD_SESSION_TOKEN"], "process-only-token")
+            self.assertEqual(os.environ["DISABLE_AUTOUPDATER"], "1", "Nor a reload")
             with self.assertRaisesRegex(RuntimeError, "different profile"):
                 loader.load_hermes_dotenv(hermes_home=Path("/tmp/other-profile"))
 

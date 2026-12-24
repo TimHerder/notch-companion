@@ -185,7 +185,7 @@ final class RuntimeRouter: RuntimeTransport {
             let runID = generation
             try await connect(route)
             let result = try await clients[route]!.request(method, params: method == "runtime.rateLimits" ? [:]
-                : ["cwd": params["cwd"] ?? "", "project_trusted": params["project_trusted"] ?? false])
+                : ["cwd": params["cwd"] ?? "", "project_trusted": params["project_trusted"] ?? false, "refresh": params["refresh"] ?? false])
             guard generation == runID else { throw AppError("Connection changed while reading \(kind.title).") }
             return result
         }

@@ -108,6 +108,8 @@ struct ModelControlsView: View {
                 if model.showModelPicker {
                     Button {
                         choosingModel.toggle()
+                        // Hermes answers from saved lists at first and completes them behind.
+                        if choosingModel, session.runtime == .hermes { Task { await model.loadModels(for: key, reread: true) } }
                         showingContext = false; choosingPermissions = false; choosingGoal = false
                     } label: {
                         switch theme {
@@ -501,20 +503,24 @@ struct ModelControlsView: View {
             if let error = model.modelCatalogErrors[key] {
                 Text(error).foregroundStyle(CompanionStyle.amber).fixedSize(horizontal: false, vertical: true)
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: PanelTheme.pick(2, 0, 2)) {
-                    let listsDefault = catalog?.defaultModel != nil && search.isEmpty
-                    if let defaultModel = catalog?.defaultModel, listsDefault {
-                        choiceRow(title: "Use runtime default", detail: catalog?.title(for: defaultModel),
-                                  selected: session.modelOverride == nil && session.runtimeInfo?.model == nil) {
-                            model.setModel(session.storedID == nil ? nil : defaultModel, for: session.id)
-                            choosingModel = false
-                        }
+            let options = catalog?.matchingModels(search) ?? []
+            let chosen = chosenModel(session, among: options)
+            ModelList(selected: chosen, roomy: options.count > 4 || !search.isEmpty) {
+                if let defaultModel = catalog?.defaultModel, search.isEmpty {
+                    choiceRow(title: "Use runtime default", detail: catalog?.title(for: defaultModel),
+                              selected: session.modelOverride == nil && session.runtimeInfo?.model == nil) {
+                        model.setModel(session.storedID == nil ? nil : defaultModel, for: session.id)
+                        choosingModel = false
                     }
-                    let options = catalog?.matchingModels(search) ?? []
-                    ForEach(options) { option in
-                        choiceRow(title: option.title, detail: option.choice.provider,
-                                  selected: session.modelOverride?.id == option.choice.id || (session.modelOverride == nil && session.runtimeInfo?.model == option.choice.model)) {
+                }
+                ForEach(RuntimeModelCatalog.sections(options)) { section in
+                    if catalog?.listsSeveralProviders == true {
+                        Text(section.title).font(.system(size: 11, weight: .medium)).foregroundStyle(CompanionStyle.secondary)
+                            .lineLimit(1).padding(.leading, PanelTheme.pick(10, 9, 8)).padding(.top, 8).padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(section.options) { option in
+                        choiceRow(title: option.title, detail: nil, selected: chosen == option.id) {
                             var choice = option.choice
                             if let effort = session.modelOverride?.reasoningEffort, option.reasoningEfforts.contains(effort) {
                                 choice.reasoningEffort = effort
@@ -524,17 +530,24 @@ struct ModelControlsView: View {
                             if option.reasoningEfforts.isEmpty { choosingModel = false }
                         }
                     }
-                    if options.isEmpty && !model.loadingModelCatalogs.contains(key) {
-                        Text(search.isEmpty ? "No selectable models reported." : "No matching models.")
-                            .foregroundStyle(CompanionStyle.secondary).padding(.vertical, 6)
-                    }
+                }
+                if options.isEmpty && !model.loadingModelCatalogs.contains(key) {
+                    Text(search.isEmpty ? "No selectable models reported." : "No matching models.")
+                        .foregroundStyle(CompanionStyle.secondary).padding(.vertical, 6)
                 }
             }
-            .frame(height: 116)
             reasoningChoices(session: session, catalog: catalog)
         }
         .font(PanelTheme.pick(CompanionStyle.callout, .system(size: 11.5), .system(size: 11))).padding(10)
         .disabled(!model.canChangeModel(session.id))
+    }
+
+    /// The listed model this conversation uses; the same name under another provider is another model.
+    private func chosenModel(_ session: CompanionSession, among options: [RuntimeModelOption]) -> String? {
+        if let choice = session.modelOverride { return options.first { $0.choice.id == choice.id }?.id }
+        guard let running = session.runtimeInfo?.model else { return nil }
+        let provider = session.runtimeInfo?.provider
+        return options.first { $0.choice.model == running && (provider == nil || $0.choice.provider == nil || $0.choice.provider == provider) }?.id
     }
 
     private func searchField(session: CompanionSession) -> some View {
@@ -637,6 +650,24 @@ struct ModelControlsView: View {
         .buttonStyle(NotchRowButtonStyle(selected: selected, cornerRadius: PanelTheme.pick(8, 7, CompanionStyle.radius)))
         .help([title, detail].compactMap { $0 }.joined(separator: " · "))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The picker's scrolling models, opened at the one in use.
+private struct ModelList<Rows: View>: View {
+    var selected: String?
+    /// A longer catalog gets more of the panel.
+    var roomy: Bool
+    @ViewBuilder var rows: Rows
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: PanelTheme.pick(2, 0, 2)) { rows }
+            }
+            .frame(height: roomy ? 216 : 116)
+            .onAppear { if let selected { reader.scrollTo(selected, anchor: .center) } }
+        }
     }
 }
 

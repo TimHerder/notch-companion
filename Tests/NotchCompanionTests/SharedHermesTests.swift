@@ -262,6 +262,42 @@ final class SharedHermesTests: XCTestCase {
         }
     }
 
+    /// Claude Code, run by Hermes's subscription provider, renews its own login; refusing that save would sign the user out.
+    func testOnlyClaudeCodeMaySaveItsLogin() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-claude-login-\(UUID().uuidString)")
+        let user = directory.appendingPathComponent("user")
+        try FileManager.default.createDirectory(at: user.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func run(_ arguments: [String]) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: arguments[0])
+            process.arguments = Array(arguments.dropFirst())
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        let source = directory.appendingPathComponent("save.c")
+        try "#include <stdio.h>\nint main(int c, char **v) { return fopen(v[1], \"w\") == NULL; }\n".write(to: source, atomically: true, encoding: .utf8)
+        let sandbox = SharedHermesClient.protectionProfile(source: directory.appendingPathComponent("source"),
+                                                           profile: user.appendingPathComponent(".hermes"), userHome: user)
+        for (identifier, allowed) in [("com.anthropic.claude-code", true), ("com.example.other", false)] {
+            let program = directory.appendingPathComponent(identifier).path
+            XCTAssertEqual(try run(["/usr/bin/cc", source.path, "-o", program]), 0)
+            XCTAssertEqual(try run(["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", identifier, program]), 0)
+            for name in [".claude/.credentials.json", ".claude.json"] {
+                let file = user.appendingPathComponent(name)
+                try? FileManager.default.removeItem(at: file)
+                XCTAssertEqual(try run(["/usr/bin/sandbox-exec", "-p", sandbox, program, file.path]) == 0, allowed, "\(identifier) \(name)")
+                XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), allowed)
+            }
+            // Nothing else opens up for it.
+            try FileManager.default.createDirectory(at: user.appendingPathComponent(".hermes"), withIntermediateDirectories: true)
+            XCTAssertNotEqual(try run(["/usr/bin/sandbox-exec", "-p", sandbox, program, user.appendingPathComponent(".hermes/auth.json").path]), 0)
+        }
+    }
+
     func testNamedProfileExceptionsCannotOpenSourceOrCodexProtectedTrees() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-profile-overlap-safety-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
