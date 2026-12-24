@@ -307,31 +307,34 @@ import XCTest
         let notice = "The account limit was reached."
         // Claude Code reports the limit as an error, Codex as a notice.
         for event in ["session.error", "runtime.notice"] {
-            transport.calls = []
-            _ = limitStopped()
-            let id = model.currentID!
-            var other = model.sessions[0]
-            other.id = "other-" + event
-            other.runtimeID = "live-" + event
-            model.sessions.append(other)
-            for sid in ["live-old", "live-" + event] { model.receive(event, payload: ["session_id": sid, "message": notice, "limit_reached": true]) }
-
-            let sent = await model.submit(reply: QueuedSend.resumeText, target: other.id)
-            XCTAssertTrue(sent, model.backgroundSendErrors[other.id] ?? "")
-            model.receive("message.start", payload: ["session_id": "live-" + event, "role": "assistant"])
-            XCTAssertEqual(model.errorMessage, notice, "Another session's background send leaves it, even one the same limit stopped")
-
+            func report(_ sid: String) { model.receive(event, payload: ["session_id": sid, "message": notice, "limit_reached": true]) }
             // Without a known reset, Continue sends through the same queue.
+            _ = limitStopped()
+            report("live-old")
+            let id = model.currentID!
             model.sessions[0].limitResets = [:]
             transport.refusedMethod = "prompt.submit"
             model.continueTurn(id, turn: "u2")
             try await wait { model.current?.queuedSends.first?.paused == true }
             XCTAssertEqual(model.errorMessage, notice, "A refused send leaves it")
-
-            transport.refusedMethod = "none"
             model.cancelQueuedSend(try XCTUnwrap(model.current?.queuedSends.first?.id))
-            model.sessions[0].limitResets["u2"] = Date()
+            transport.refusedMethod = "none"
+
+            // The same limit stops two sessions.
+            _ = limitStopped()
+            var other = model.sessions[0]
+            other.id = "other-" + event
+            other.runtimeID = "live-" + event
+            model.sessions.append(other)
+            report("live-old")
+            report("live-" + event)
+            let sent = await model.submit(reply: QueuedSend.resumeText, target: other.id)
+            XCTAssertTrue(sent, model.backgroundSendErrors[other.id] ?? "")
+            model.receive("message.start", payload: ["session_id": "live-" + event, "role": "assistant"])
+            XCTAssertEqual(model.errorMessage, notice, "Another session's background send leaves it")
+
             model.resumeAtReset(id, turn: "u2")
+            model.sendResumeNow(try XCTUnwrap(model.current?.queuedSends.first?.id))
             try await wait { model.current?.queuedSends.isEmpty == true && model.current?.state == .working }
             XCTAssertEqual(model.errorMessage, notice, "Not before the turn starts")
             model.receive("message.start", payload: ["session_id": "live-old", "role": "assistant"])
