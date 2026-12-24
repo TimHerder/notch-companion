@@ -1665,6 +1665,21 @@ import ImageIO
             .frame(width: 560, height: 300, alignment: .bottomTrailing).background(CompanionStyle.background)
             .foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
             size: NSSize(width: 560, height: 300), name: "permission-modes-profile", output: output)
+        // Claude Code's Auto, listed because the running model reports it.
+        let autoKey = model.modelCatalogKey(for: model.sessions[0])
+        let fixtureCatalog = model.modelCatalogs[autoKey]
+        model.modelCatalogs[autoKey] = RuntimeModelCatalog(defaultModel: RuntimeModelChoice(model: "claude-opus-5-6"),
+            models: [RuntimeModelOption(choice: RuntimeModelChoice(model: "claude-opus-5-6"), title: "Opus", offersAuto: true)])
+        model.sessions[0].runtimeInfo = RuntimeSessionInfo()
+        model.sessions[0].permissionMode = .auto
+        try render(ModelControlsView(model: model, choosingPermissions: true).padding(20)
+            .frame(width: 560, height: 380, alignment: .bottomTrailing).background(CompanionStyle.background)
+            .foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
+            size: NSSize(width: 560, height: 380), name: "permission-modes-auto", output: output)
+        try render(UnifiedNotchView(model: model), size: compact, name: "compact-permission-auto", output: output)
+        model.modelCatalogs[autoKey] = fixtureCatalog
+        model.sessions[0].permissionMode = nil
+        model.sessions[0].runtimeInfo = RuntimeSessionInfo(profilePermission: PermissionMode.fullAccess.rawValue)
         try render(UnifiedNotchView(model: model), size: compact, name: "compact-profile-full-access", output: output)
         model.sessions[0].runtimeInfo = fixtureInfo
         model.sessions[0].runtime = .codex

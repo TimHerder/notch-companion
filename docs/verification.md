@@ -182,6 +182,19 @@ private development hasn't been re-run against this source snapshot. Known limit
   covered by protocol fixtures, and the row's tag and
   the picker's switch by the `model-chooser-ultracode` offscreen fixture in all
   three designs. Not yet checked with a live Ultracode prompt or a physical click.
+- Claude Code Auto permission mode (2026-12-24): checked against the installed
+  2.1.358 in a sandboxed throwaway configuration with a loopback stub answering as
+  the model, so no live model prompt: the echo, a turn reporting `auto`, both
+  `disableAutoMode` settings, a model without it (not listed, refused, and
+  silently dropped to `default` after a model switch) and reading the settings
+  without a session. Claude's safety check runs on its server; through the stub's
+  address it could not run, and the CLI denied the risky command rather than
+  running it or asking, so expect that behind an `ANTHROPIC_BASE_URL` proxy.
+  Offering, send order, refusal, delegation ranks and Codex's rejection are
+  covered by unit tests and protocol fixtures, and the chooser by the
+  `permission-modes-auto` offscreen fixture in all three designs. Not yet
+  checked: Claude's own review blocking an action, a plan or organization that
+  refuses Auto, and a signed-in account.
 
 **Interface**
 

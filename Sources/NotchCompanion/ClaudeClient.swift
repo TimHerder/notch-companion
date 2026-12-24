@@ -103,13 +103,13 @@ final class ClaudeClient: RuntimeTransport {
                                  "timeout": 65 * 60 * 1000]]
     }
 
-    static let nativePermissionModes: [PermissionMode: String] = [.ask: "default", .autoEdit: "acceptEdits", .plan: "plan", .fullAccess: "bypassPermissions"]
+    static let nativePermissionModes: [PermissionMode: String] = [.ask: "default", .autoEdit: "acceptEdits", .auto: "auto", .plan: "plan", .fullAccess: "bypassPermissions"]
 
     /// The mode a process opened in, as a `PermissionMode` raw value or, for modes the companion does not offer, a title.
     static func profilePermission(_ native: String?) -> String? {
         guard let native else { return nil }
         let mapped = native == "manual" ? "default" : native
-        return nativePermissionModes.first { $0.value == mapped }?.key.rawValue ?? ["auto": "Auto", "dontAsk": "Don't ask"][native] ?? native
+        return nativePermissionModes.first { $0.value == mapped }?.key.rawValue ?? ["dontAsk": "Don't ask"][native] ?? native
     }
 
     static func trustedDirectory(_ params: [String: Any]) throws -> URL {
@@ -213,7 +213,8 @@ final class ClaudeClient: RuntimeTransport {
             let native = mode ?? target.inheritedMode ?? "default"
             if native == "bypassPermissions", !target.allowsBypass { target = try await reopen(target, allowBypass: true) }
             let applied = try await control(target, ["subtype": "set_permission_mode", "mode": native])
-            guard applied["mode"] == nil || applied["mode"] as? String == native else {
+            // Older CLIs name no mode in their reply. Auto is newer than that, and unnamed it could hide a wider mode still in force.
+            guard applied["mode"] as? String == native || applied["mode"] == nil && native != "auto" else {
                 throw AppError("Claude Code did not apply the selected permission mode. Your message was not sent.")
             }
             target.appliedMode = mode
@@ -417,7 +418,6 @@ final class ClaudeClient: RuntimeTransport {
             // Older CLIs return an initial state but do not stream subsequent
             // state changes. Only an observed state event enables that gate.
             if initialized["session_state"] as? String == "running" { session.state.active = true }
-            session.catalog = Self.catalog(models)
             emit(session.state.event("session.commands", ["commands": Self.commands(initialized["commands"])]))
             // What Default permissions means here: the profile's own mode, e.g. bypassPermissions from its settings.
             // An older CLI reports none: null clears a saved mode rather than leaving it stale.
@@ -425,6 +425,7 @@ final class ClaudeClient: RuntimeTransport {
             let settings = try? await control(session, ["subtype": "get_settings"])
             // A rejected read is tolerated; a process that stopped during it is not.
             guard sessions[id] === session else { throw AppError("Claude Code stopped while opening this session. No message was sent.") }
+            session.catalog = Self.catalog(models, settings: settings)
             // `ultracode` holds only on a model that offers it; older CLIs report nothing else.
             let applied = settings?["applied"] as? [String: Any]
             session.nativeUltracode = applied?["ultracodeRequested"] as? Bool ?? applied?["ultracode"] as? Bool
@@ -446,33 +447,42 @@ final class ClaudeClient: RuntimeTransport {
     static let probeArguments = ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                                  "--no-session-persistence", "--settings", #"{"disableAllHooks":true}"#, "--strict-mcp-config"]
 
-    /// Reads the catalog before a session exists, as T3 Code does: initialize only,
-    /// so no prompt, saved session, hooks or MCP servers.
+    /// Reads the catalog before a session exists, as T3 Code does: initialize and
+    /// the settings only, so no prompt, saved session, hooks or MCP servers.
     private func probeCatalog(cwd: URL) async throws -> RuntimeModelCatalog {
         guard let executable else { throw AppError("Claude Code is disconnected. Reconnect in Settings.") }
         let process = NativeJSONProcess()
         defer { process.stop() }
         var environment = RuntimeEnvironment.native(runtime: .claude, profileID: profileID)
         environment["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
-        let models: [[String: Any]] = try await withCheckedThrowingContinuation { continuation in
-            var pending: CheckedContinuation<[[String: Any]], Error>? = continuation
-            func finish(_ result: Result<[[String: Any]], Error>) { pending?.resume(with: result); pending = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            var pending: CheckedContinuation<RuntimeModelCatalog, Error>? = continuation
+            var models: [[String: Any]]?
+            func finish(_ result: Result<RuntimeModelCatalog, Error>) { pending?.resume(with: result); pending = nil }
+            // Unread settings leave what the models report.
+            @MainActor func stop(_ error: Error) {
+                if let models { finish(.success(Self.catalog(models))) } else { finish(.failure(error)) }
+            }
             process.onFrame = { frame in
                 guard frame["type"] as? String == "control_response", let response = frame["response"] as? [String: Any] else { return }
-                if let models = (response["response"] as? [String: Any])?["models"] as? [[String: Any]] { finish(.success(models)) }
-                else { finish(.failure(AppError("Claude Code did not report its models. Check its sign-in and version."))) }
+                let body = response["response"] as? [String: Any]
+                if let models { finish(.success(Self.catalog(models, settings: body))) }
+                else if let rows = body?["models"] as? [[String: Any]] {
+                    models = rows
+                    do { try process.send(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "get_settings"]]) }
+                    catch { stop(error) }
+                } else { finish(.failure(AppError("Claude Code did not report its models. Check its sign-in and version."))) }
             }
-            process.onFailure = { finish(.failure($0)) }
+            process.onFailure = { stop($0) }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
-                finish(.failure(AppError("Claude Code did not report its models.")))
+                stop(AppError("Claude Code did not report its models."))
             }
             do {
                 try process.start(executable: executable, arguments: Self.probeArguments, environment: environment, cwd: cwd)
                 try process.send(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "initialize"]])
             } catch { finish(.failure(error)) }
         }
-        return Self.catalog(models)
     }
 
     /// Initialize lists only what runs in print mode. `/clear` is left out: it moves
@@ -483,14 +493,18 @@ final class ClaudeClient: RuntimeTransport {
         }
     }
 
-    static func catalog(_ rows: [[String: Any]]) -> RuntimeModelCatalog {
+    static func catalog(_ rows: [[String: Any]], settings: [String: Any]? = nil) -> RuntimeModelCatalog {
         var models: [RuntimeModelOption] = []
+        // `permissions.disableAutoMode`, or its older top-level name.
+        let effective = settings?["effective"] as? [String: Any]
+        let autoOff = [effective, effective?["permissions"] as? [String: Any]].contains { $0?["disableAutoMode"] as? String == "disable" }
         for row in rows where row["disabled"] as? Bool != true {
             guard let model = row["resolvedModel"] as? String ?? row["value"] as? String, !model.isEmpty else { continue }
             let efforts = row["supportsEffort"] as? Bool == true ? row["supportedEffortLevels"] as? [String] ?? [] : []
             // Claude Code offers Ultracode on the models it offers xhigh on; get_settings confirms it before a send.
             let option = RuntimeModelOption(choice: RuntimeModelChoice(model: model), title: row["displayName"] as? String ?? model,
-                reasoningEfforts: efforts, offersUltracode: efforts.contains("xhigh"))
+                reasoningEfforts: efforts, offersUltracode: efforts.contains("xhigh"),
+                offersAuto: row["supportsAutoMode"] as? Bool == true && !autoOff)
             // Default and a named alias often resolve to the same model. Keep
             // unique row identities and prefer the named model's label.
             if let index = models.firstIndex(where: { $0.id == option.id }) {
@@ -536,7 +550,10 @@ final class ClaudeClient: RuntimeTransport {
                let pending = session.controls.removeValue(forKey: id) {
                 session.timeouts.removeValue(forKey: id)?.cancel()
                 if response["subtype"] as? String == "success" { pending.resume(returning: response["response"] as? [String: Any] ?? [:]) }
-                else { pending.resume(throwing: AppError("Claude Code rejected a structured control request. Check native setup and CLI compatibility.")) }
+                else if (response["error_code"] as? String)?.hasPrefix("auto_mode") == true, let reason = response["error"] as? String {
+                    // Its own words for why Auto is off: the settings, plan, model or fast mode.
+                    pending.resume(throwing: AppError("Claude Code: \(reason). Your message was not sent. Choose another permission mode or Default permissions."))
+                } else { pending.resume(throwing: AppError("Claude Code rejected a structured control request. Check native setup and CLI compatibility.")) }
                 return
             }
             if type == "control_request" {

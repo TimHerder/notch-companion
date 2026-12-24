@@ -214,7 +214,7 @@ final class CodexClient: RuntimeTransport {
             }
             // Staged like the model: turn/start carries it, nothing is sent now.
             if let raw = params["mode"] as? String {
-                guard let mode = PermissionMode(rawValue: raw) else { throw CodexClientError.unavailable("Codex does not offer this permission mode.") }
+                guard let mode = PermissionMode(rawValue: raw), RuntimeKind.codex.capabilities.supportedPermissionModes.contains(mode) else { throw CodexClientError.unavailable("Codex does not offer this permission mode.") }
                 permissionModes[sid] = mode
             } else { permissionModes.removeValue(forKey: sid) }
             return [:]

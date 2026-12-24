@@ -17,6 +17,8 @@ import XCTest
     /// What each harness's installation reports about hosting delegation, by runtime name.
     var hosts: [String: Bool] = [:]
     struct Rejected: LocalizedError, RuntimeDefinitiveRejection { var errorDescription: String? { "Refused." } }
+    /// Claude's default model reports Auto.
+    var offersAuto = false
     func connect() async throws { onConnectionChange?(true, nil) }
     func disconnect() { onConnectionChange?(false, nil) }
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
@@ -35,7 +37,8 @@ import XCTest
             // recheck before creating a child from this late catalog.
             if let modelDelay { try? await Task.sleep(for: modelDelay) }
             var result: [String: Any] = ["catalog": RuntimeModelCatalog(defaultModel: RuntimeModelChoice(model: "fixture-default"),
-                models: [RuntimeModelOption(choice: RuntimeModelChoice(model: "fixture-large"), title: "Large", reasoningEfforts: ["high"])])]
+                models: [RuntimeModelOption(choice: RuntimeModelChoice(model: "fixture-large"), title: "Large", reasoningEfforts: ["high"])]
+                    + (offersAuto ? [RuntimeModelOption(choice: RuntimeModelChoice(model: "fixture-default"), title: "Default", offersAuto: true)] : []))]
             result["hosts_delegation"] = hosts[params["runtime"] as? String ?? ""]
             return result
         case "prompt.steer" where steerFails:
@@ -228,7 +231,7 @@ import XCTest
         XCTAssertEqual(try Delegation.childMode(parent: .autoEdit, requested: nil, supported: all), .autoEdit, "Inherited")
         XCTAssertEqual(try Delegation.childMode(parent: .fullAccess, requested: nil, supported: [.ask, .autoEdit, .plan]), .autoEdit, "Steps down")
         XCTAssertNil(try Delegation.childMode(parent: .fullAccess, requested: nil, supported: []), "A target without modes keeps its own")
-        for parent in [PermissionMode.ask, .autoEdit, .plan] {
+        for parent in [PermissionMode.ask, .autoEdit, .auto, .plan] {
             XCTAssertThrowsError(try Delegation.childMode(parent: parent, requested: nil, supported: []),
                                  "Under \(parent.title), a target without modes could run unrestricted")
         }
@@ -246,6 +249,68 @@ import XCTest
         XCTAssertEqual(try Delegation.requestedMode(["runtimeMode": "auto-accept-edits"]), .autoEdit)
         XCTAssertEqual(try Delegation.requestedMode(["interactionMode": "plan", "runtimeMode": "full-access"]), .plan)
         XCTAssertNil(try Delegation.requestedMode([:]))
+    }
+
+    func testAutoRanksBetweenAutoEditAndFullAccess() throws {
+        let all = PermissionMode.allCases, codex = RuntimeKind.codex.capabilities.supportedPermissionModes
+        XCTAssertEqual(all.sorted { $0.delegationRank < $1.delegationRank }, [.plan, .ask, .autoEdit, .auto, .fullAccess])
+        XCTAssertEqual(try Delegation.childMode(parent: .auto, requested: nil, supported: all), .auto)
+        XCTAssertEqual(try Delegation.childMode(parent: .auto, requested: nil, supported: codex), .autoEdit, "Never Inherit or Full access")
+        XCTAssertEqual(try Delegation.childMode(parent: .auto, requested: nil, supported: [.plan, .fullAccess]), .plan)
+        XCTAssertThrowsError(try Delegation.childMode(parent: .auto, requested: nil, supported: [.fullAccess]))
+        for narrower in [PermissionMode.auto, .autoEdit, .ask, .plan] {
+            XCTAssertEqual(try Delegation.childMode(parent: .auto, requested: narrower, supported: all), narrower)
+        }
+        XCTAssertThrowsError(try Delegation.childMode(parent: .auto, requested: .fullAccess, supported: all))
+        for parent in [nil, .plan, .ask, .autoEdit] as [PermissionMode?] {
+            XCTAssertThrowsError(try Delegation.childMode(parent: parent, requested: .auto, supported: all), "\(String(describing: parent)) → Auto")
+        }
+        XCTAssertEqual(try Delegation.childMode(parent: .fullAccess, requested: .auto, supported: all), .auto)
+        XCTAssertThrowsError(try Delegation.childMode(parent: .fullAccess, requested: .auto, supported: codex)) {
+            XCTAssertEqual(($0 as? DelegationFailure)?.code, "invalid_request")
+        }
+        XCTAssertEqual(try Delegation.requestedMode(["runtimeMode": "auto"]), .auto)
+        XCTAssertEqual(PermissionMode.auto.runtimeModeName, "auto")
+        let (model, _, _, _) = makeModel()
+        XCTAssertTrue(model.withinModeCeiling(caller: .auto, target: .autoEdit))
+        XCTAssertFalse(model.withinModeCeiling(caller: .auto, target: .fullAccess))
+        XCTAssertFalse(model.withinModeCeiling(caller: .auto, target: nil), "Inherit may be wider")
+        for caller in [nil, .ask, .autoEdit] as [PermissionMode?] { XCTAssertFalse(model.withinModeCeiling(caller: caller, target: .auto)) }
+    }
+
+    func testAChildOfAnAutoSessionKeepsAutoOnlyWhereItsModelHasIt() async throws {
+        for offersAuto in [true, false] {
+            let (model, transport, _, _) = makeModel(preferences: preferences(ready: [.claude, .codex, .pi]))
+            transport.offersAuto = offersAuto
+            await model.connect()
+            await model.newSession(showPanel: false, runtime: .claude)
+            let parentID = try XCTUnwrap(model.currentID)
+            let folder = URL(fileURLWithPath: model.workspacePath).standardizedFileURL.resolvingSymlinksInPath().path
+            model.update(parentID) { $0.permissionMode = .auto; $0.trustedProjectPath = folder }
+            model.draft = "Coordinate the work"
+            await model.send()
+            let caller = DelegationCaller(sessionID: parentID, runtime: .claude, subagent: false)
+            func delegate(_ runtime: String, _ extra: [String: Any] = [:]) async throws -> PermissionMode? {
+                let started = try await model.handleDelegationTool(caller, name: "delegate_task",
+                    arguments: ["task": "Work", "target": ["runtime": runtime]].merging(extra) { $1 })
+                return try XCTUnwrap(child(model, task: started["taskId"])).permissionMode
+            }
+            model.modelCatalogs = [:] // as before any catalog was read
+            let claude = try await delegate("claude")
+            XCTAssertEqual(claude, offersAuto ? .auto : .autoEdit)
+            let codex = try await delegate("codex")
+            XCTAssertEqual(codex, .autoEdit, "Codex has no Auto")
+            for (runtime, extra) in [("pi", [:]), ("claude", ["runtimeMode": "full-access"]), ("codex", ["runtimeMode": "auto"])] as [(String, [String: Any])] {
+                do { _ = try await delegate(runtime, extra); XCTFail("\(runtime) \(extra) must be refused") } catch is DelegationFailure {}
+            }
+            let capabilities = try await model.handleDelegationTool(caller, name: "orchestrator_capabilities", arguments: [:])
+            XCTAssertEqual(capabilities["parentSessionId"] as? String, parentID)
+            XCTAssertEqual(capabilities["runtimeMode"] as? String, "auto", "Never reported as inherit")
+            let rows = try XCTUnwrap(capabilities["runtimes"] as? [[String: Any]])
+            for row in rows {
+                XCTAssertEqual((row["runtimeModes"] as? [String])?.contains("auto"), row["runtime"] as? String == "claude" && offersAuto)
+            }
+        }
     }
 
     func testAChildInheritsItsParentsModeThroughDelegate() async throws {

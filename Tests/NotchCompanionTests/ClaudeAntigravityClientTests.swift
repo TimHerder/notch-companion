@@ -192,18 +192,37 @@ final class ClaudeAntigravityClientTests: XCTestCase {
     func testClaudeNamesTheProfilesOwnPermissionMode() {
         XCTAssertEqual(ClaudeClient.profilePermission("bypassPermissions"), "fullAccess")
         XCTAssertEqual(ClaudeClient.profilePermission("manual"), "ask")
-        XCTAssertEqual(ClaudeClient.profilePermission("auto"), "Auto")
+        XCTAssertEqual(ClaudeClient.profilePermission("auto"), "auto")
+        XCTAssertEqual(ClaudeClient.profilePermission("dontAsk"), "Don't ask")
         XCTAssertNil(ClaudeClient.profilePermission(nil), "An older CLI reports nothing, so Default stays unnamed")
         var info = RuntimeSessionInfo()
         info.merge(["profile_permission_mode": "fullAccess"], runtime: .claude)
         XCTAssertEqual(info.profilePermissionMode, .fullAccess)
-        info.merge(["profile_permission_mode": "Auto"], runtime: .claude)
+        info.merge(["profile_permission_mode": "auto"], runtime: .claude)
+        XCTAssertEqual(info.profilePermissionMode, .auto)
+        XCTAssertEqual(info.profilePermissionTitle, "Auto")
+        info.merge(["profile_permission_mode": "Auto"], runtime: .claude) // as an earlier build saved it
         XCTAssertNil(info.profilePermissionMode)
         XCTAssertEqual(info.profilePermissionTitle, "Auto")
         info.merge(["model": "other"], runtime: .claude)
         XCTAssertEqual(info.profilePermission, "Auto", "Unrelated reports keep it")
         info.merge(["profile_permission_mode": NSNull()], runtime: .claude)
         XCTAssertNil(info.profilePermission, "A process that cannot report it clears it")
+    }
+
+    func testClaudeReadsWhetherSettingsTurnAutoOffBeforeAndInASession() async throws {
+        for off in [false, true] {
+            let (directory, executable) = try fixture(disablesAuto: off)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let client = ClaudeClient(profileID: directory.path, executableURL: executable)
+            defer { client.disconnect() }
+            try await client.connect()
+            let before = try await client.request("runtime.models", params: ["cwd": directory.path, "project_trusted": true])
+            let opened = try await client.request("session.create", params: ["cwd": directory.path, "project_trusted": true])
+            for result in [before, opened] {
+                XCTAssertEqual((result["catalog"] as? RuntimeModelCatalog)?.models.map(\.offersAuto), [false, !off])
+            }
+        }
     }
 
     func testClaudeKeepsTheProfilesOwnUltracodeUntilChosen() async throws {
@@ -308,7 +327,7 @@ final class ClaudeAntigravityClientTests: XCTestCase {
         XCTAssertTrue(predicate(), "Fixture transport failed to settle")
     }
 
-    private func fixture(ignoresEffort: Bool = false, workflows: Bool = true, nativeUltracode: Bool = false, reportsUltracode: Bool = true) throws -> (URL, URL) {
+    private func fixture(ignoresEffort: Bool = false, workflows: Bool = true, nativeUltracode: Bool = false, reportsUltracode: Bool = true, disablesAuto: Bool = false) throws -> (URL, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-native-fixture-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let executable = directory.appendingPathComponent("native-cli")
@@ -346,9 +365,10 @@ final class ClaudeAntigravityClientTests: XCTestCase {
                     assert frame['request']['description'] and frame['request']['persist'] in (True, False)
                 else:
                     assert kind in ['initialize', 'get_settings'], 'Never write user or project settings'
-                body={'models':[{'value':'default','resolvedModel':'fixture-model'},{'value':'fixture-selected','supportsEffort':True,'supportedEffortLevels':['low','high','xhigh']}],'session_state':'idle','current_permission_mode':'bypassPermissions'} if kind=='initialize' else {'title':'Fixture title' if frame['request']['persist'] else 'Fixture subject'} if kind=='generate_session_title' else {}
+                body={'models':[{'value':'default','resolvedModel':'fixture-model'},{'value':'fixture-selected','supportsAutoMode':True,'supportsEffort':True,'supportedEffortLevels':['low','high','xhigh']}],'session_state':'idle','current_permission_mode':'bypassPermissions'} if kind=='initialize' else {'title':'Fixture title' if frame['request']['persist'] else 'Fixture subject'} if kind=='generate_session_title' else {}
                 if kind=='get_settings':
                     body={'applied':{'model':selected_model,'effort':effort or 'medium'}}
+                    if \#(disablesAuto ? "True" : "False"): body['effective']={'permissions':{'disableAutoMode':'disable'}}
                     # Like Claude Code, the applied state holds only on a model with xhigh; the request is the profile's own.
                     offers=workflows and selected_model=='fixture-selected'
                     if reports: body['applied'].update(ultracode=ultracode and offers, ultracodeRequested=ultracode, ultracodeAvailable=offers)

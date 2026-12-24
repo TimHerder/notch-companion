@@ -1462,8 +1462,8 @@ toggle on click. Closing removes the click monitoring.
 
 An optional control (icon and mode name) at the left of the row under the
 composer's field sets how much the agent may do unasked in this conversation: **Default
-permissions** (the harness's own settings), **Ask**, **Auto-edit**, **Plan**,
-**Full access**. Off by default behind **Show permission modes**; shown only
+permissions** (the harness's own settings), **Ask**, **Auto-edit**, **Auto**
+(Claude Code only), **Plan**, **Full access**. Off by default behind **Show permission modes**; shown only
 for harnesses that map at least one mode, listing only those
 ([runtime mappings](backend-runtime.md#permission-modes)).
 
@@ -1480,6 +1480,13 @@ for harnesses that map at least one mode, listing only those
   **Default · Full access** with that mode's glyph, and the chooser row reads
   “Uses Claude Code's own settings: Full access”. Otherwise it stays
   **Default permissions**, “Uses … own settings”.
+- **Auto** is Claude Code's own mode: Claude, instead of you, checks actions
+  before they run and blocks the ones it judges risky
+  ([Claude Code docs](https://code.claude.com/docs/en/permission-modes)). It
+  appears once Claude's catalog says the conversation's model has it and its
+  settings do not turn it off; opening the chooser reads that catalog. It asks
+  for no confirmation and shows no shield. If Claude refuses it on send, the
+  message returns to the composer with Claude's reason.
 - Selecting **Full access** asks for confirmation the first time in a session;
   the harness's own Full access never counts as that confirmation. While on,
   chosen or as the harness's own default, an amber shield sits beside the

@@ -750,12 +750,12 @@ do not. Model names and windows are never hard-coded.
 
 ## Permission modes
 
-A session's optional `permissionMode` (`ask`, `autoEdit`, `plan`, `fullAccess`;
-none = Inherit) persists; an unknown saved value decodes as Inherit.
+A session's optional `permissionMode` (`ask`, `autoEdit`, `auto`, `plan`,
+`fullAccess`; none = Inherit) persists; an unknown saved value decodes as Inherit.
 `RuntimeCapabilities.permissionModes` lists the modes a harness maps (empty
 hides the control; capabilities saved without it get the static mapping).
 Changes wait for parent, child and unresolved-send work. On explicit Send,
-before the model is applied, AppModel calls `session.permission.set` with the
+before the model is applied (Auto: after it), AppModel calls `session.permission.set` with the
 mode, or without one to return to Inherit after an override was sent this run.
 Nothing reaches the runtime on selection, and native configuration is never
 written. A failed or unverified change leaves the message unsent with the draft
@@ -776,7 +776,7 @@ exposed.
 | Harness | Mapping |
 | --- | --- |
 | Codex | Sent on `turn/start` only. Ask: `on-request` + `readOnly`; Auto-edit: `on-request` + `workspaceWrite` (the thread's own policy when it has one); Full access: `never` + `dangerFullAccess`; Plan: experimental `collaborationMode` `plan` with the selected or thread model. Overrides persist natively, so Inherit sends the thread's own `approvalPolicy`/`sandbox` from `thread/start`/`thread/resume` (or `collaborationMode: default`) once. `thread/start` omits overrides. Resets stay pending until `turn/start` acknowledges them, and attempted overrides stay tracked if the reply is lost. |
-| Claude Code | `set_permission_mode` (`default`, `acceptEdits`, `plan`, `bypassPermissions`), verified against the echo. Before the first override the profile mode is read from `get_settings` (`effective.permissions.defaultMode`, `manual` = `default`); Inherit restores it once. Each process reports the mode it opened in from `initialize.current_permission_mode` as `profile_permission_mode` session info (a `PermissionMode` raw value, else a title such as `Auto` for Claude's `auto`; `manual` = `default`; null when the CLI reports none, clearing a saved one). Restoring Inherit reports the restored mode the same way, since a resumed process can open in another mode than the configured one. A settings `defaultMode` of `bypassPermissions` opens in it without the flag below. `--allow-dangerously-skip-permissions` is passed only to a session opened with Full access or an idle session switched to it, which reopens its process (resuming if history exists). The reopen rechecks ownership after the old process exits; a disconnect during it cancels the launch. |
+| Claude Code | `set_permission_mode` (`default`, `acceptEdits`, `auto`, `plan`, `bypassPermissions`), verified against the echo (Auto needs one: a reply that names no mode, as older CLIs give, refuses it). Auto (Claude Code only) is listed when the catalog row of the session's model has `supportsAutoMode` and `get_settings` has no `disableAutoMode: "disable"` (under `permissions`, or its older top-level name); an unread catalog lists none. It is sent after `set_model`, because switching to a model without it silently returns the CLI to `default`. A refusal (`error_code` `auto_mode_*`: settings, plan, model, fast mode) shows the CLI's reason and leaves the message unsent. It never uses the bypass flag. Before the first override the profile mode is read from `get_settings` (`effective.permissions.defaultMode`, `manual` = `default`); Inherit restores it once. Each process reports the mode it opened in from `initialize.current_permission_mode` as `profile_permission_mode` session info (a `PermissionMode` raw value, else a title such as `Don't ask` for Claude's `dontAsk`; `manual` = `default`; null when the CLI reports none, clearing a saved one). Restoring Inherit reports the restored mode the same way, since a resumed process can open in another mode than the configured one. A settings `defaultMode` of `bypassPermissions` opens in it without the flag below. `--allow-dangerously-skip-permissions` is passed only to a session opened with Full access or an idle session switched to it, which reopens its process (resuming if history exists). The reopen rechecks ownership after the old process exits; a disconnect during it cancels the launch. |
 | ACP (DeepSeek) | Advertised `modes.availableModes` matching a known name (`default`/`ask`, `acceptEdits`/`auto-edit`, `plan`, `bypassPermissions`/`full-access`/`yolo`) are offered via `session/set_mode`; Inherit restores the opening `currentModeId` once. |
 | ACP (Cursor) | Only `plan` (Cursor's `ask` is read-only Q&A, not Ask); Inherit restores the opening mode. |
 | ACP (Copilot) | Mode IDs are URLs (`https://agentclientprotocol.com/protocol/session-modes#plan`); only that URL prefix is stripped (other runtimes' IDs match exactly), and the full ID is sent. Only `plan`: `agent` follows Copilot's own permission settings (Inherit) and `autopilot` keeps asking, so it isn't Full access. Inherit restores the opening mode. |
@@ -969,8 +969,10 @@ question” notice to its parent pointing at `pending_request_read`/`respond` or
 the user, unless a blocking `wait` returns it instead; the notice is dropped if
 answered or expired first. The user can always answer in the child.
 
-**Permission modes.** Plan < Ask < Auto-edit < Full access. A child inherits the
-parent's mode stepped down to the broadest the target maps. A target mapping
+**Permission modes.** Plan < Ask < Auto-edit < Auto < Full access. A child
+inherits the parent's mode stepped down to the broadest the target maps: under
+Auto, Auto only on a Claude Code model that has it, else Auto-edit where mapped.
+Auto's `runtimeMode` name is `auto`, beside T3 Code's three. A target mapping
 none runs only under a Full access or Inherit parent (else refused, reported as
 `canRunChildTask: false`). An explicit mode above the parent's is
 `runtime_mode_escalation_denied` (or `interaction_mode_escalation_denied` from
