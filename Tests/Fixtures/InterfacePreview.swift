@@ -1953,7 +1953,7 @@ import ImageIO
         }
         try render(FullSessionView(model: model), size: full, name: "full-runtime-setup", output: output)
         model.connection = false
-        model.connectionMessage = "This Hermes authentication method is not supported by the companion yet. Choose an API-key provider or an externally managed local endpoint with hermes model, or use Hermes directly."
+        model.connectionMessage = "Hermes provider 'claude-subscription-directsdk-experimental' is not supported by the companion yet because of how it signs in. Choose an API-key provider or an externally managed local endpoint with 'hermes model', or use Hermes directly."
         model.page = .runtimeSetup(.hermes)
         try render(UnifiedNotchView(model: model), size: compact, name: "compact-setup-unavailable", output: output)
         model.connection = true

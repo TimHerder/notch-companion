@@ -80,7 +80,8 @@ struct RuntimeModelCatalog: Equatable {
                 guard choice.hermesSessionValue != nil, seen.insert(choice.id).inserted else { return nil }
                 let caps = capabilities[name] ?? [:]
                 let supported = caps["reasoning"] as? Bool == false ? [] : efforts.filter {
-                    $0 != "none" || caps["can_disable_reasoning"] as? Bool != false
+                    ($0 != "none" || caps["can_disable_reasoning"] as? Bool != false)
+                        && ($0 != "persistent" || caps["persistent_reasoning"] as? Bool == true)
                 }
                 return RuntimeModelOption(choice: choice, title: name, reasoningEfforts: supported)
             }

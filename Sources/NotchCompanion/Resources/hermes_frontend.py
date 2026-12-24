@@ -15,6 +15,7 @@ from pathlib import Path
 import signal
 import sys
 import threading
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 
@@ -101,6 +102,27 @@ def install_reasoning_catalog():
         return {**payload, "reasoning_efforts": ["none", *efforts] if efforts else []}
 
     inventory.build_model_options_payload = options
+
+
+def keep_sessions_in_process():
+    """Hermes 1.0 relays chats to the messaging gateway, outside this process's guards and sandbox.
+
+    Its own "legacy" mode keeps them here. Only this process is switched: the
+    profile's `dashboard.sessions` and the gateway stay as they are. Builds
+    before 1.0 have no relay; a later one without the known switch is refused.
+    """
+    try:
+        if importlib.util.find_spec("hermes_cli.web_server_session_relay"):
+            relay = importlib.import_module("hermes_cli.web_server_session_relay")
+            legacy, _ = relay.LEGACY, relay.sessions_mode  # renamed names must fail closed
+            relay.sessions_mode = lambda *_args, **_kwargs: legacy
+            relayed = relay._relay_wanted(SimpleNamespace(state=SimpleNamespace()))
+        else:
+            relayed = int(importlib.import_module("hermes_cli").__version__.split(".")[0]) >= 1
+    except (ImportError, AttributeError, TypeError, ValueError):
+        relayed = True
+    if relayed:
+        raise FrontendConfigurationError("This Hermes version hands chats to its messaging gateway in a way the companion cannot keep inside its protected connection. Update the companion, then reconnect.")
 
 
 COMPANION_SOURCE = "notch_companion"
@@ -378,6 +400,7 @@ def main():
         arguments = frontend_arguments(profile)
         install_reasoning_catalog()
         install_surface_hint()
+        keep_sessions_in_process()
         try:
             guard.validate_provider(resolve_provider)
         except guard.SharedAuthError as error:
