@@ -49,8 +49,13 @@ extension AppModel {
         var point = RewindPoint(messageID: messageID, turns: turns)
         switch session.runtime {
         case .claude:
+            // The CLI refuses an answer it compacted away, and only it knows which recent ones it kept: offer none from before the last
+            // compaction, whether it ran inside a turn or from Compact.
+            if let compacted = session.messages.lastIndex(where: { $0.kind == ChatMessage.contextCompacted || $0.id == session.compactedTurnID }) {
+                start = max(start, compacted + 1)
+            }
             // The resume keeps the native chain through the answer just before this message, so that answer's ID must be known.
-            guard let previous = session.messages[start..<index].last(where: SessionHistory.isVisibleConversation),
+            guard start <= index, let previous = session.messages[start..<index].last(where: SessionHistory.isVisibleConversation),
                   previous.role == "assistant", let native = previous.nativeID else { return nil }
             point.keepsNativeID = native
         case .hermes:

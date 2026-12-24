@@ -52,7 +52,7 @@ project invalidates it.
 | Pi | `pi --mode rpc`; `PI_CODING_AGENT_DIR`, native session file | Native extensions/dialogs, tools, per-session models, images, settled lifecycle. Context from `get_session_stats.contextUsage` only. Bundled process-only extension provides `notch_ask_user`. Terminal-rendered extension UI and built-in tool approvals are unavailable. |
 | OpenClaw | Authenticated WebSocket to the existing loopback Gateway; selected agent | Protocol 4 pairing, sessions/history, chat, approvals/questions, models, tool/child activity, delegation tools through a second role-`node` connection. Never starts/stops the Gateway. Remote/TLS unsupported. |
 | Claude Code | Installed unmodified `claude --print` stream-json; `CLAUDE_CONFIG_DIR`, trusted `cwd` | Native hooks/memory, exact UUID resume, models, permissions/questions, child events. Context = latest parent request's input/cache counts against the reported window. Never `--bare`, an SDK replacement or copied credentials; bypass only for confirmed [Full access](#permission-modes). |
-| Antigravity CLI | Installed [`agy acp`](https://antigravity.google/docs/ide/extensions/acp/) (ACP v1, shared ACP adapter) with its cached sign-in, never `authenticate`; original `~/.gemini/antigravity-cli`, trusted `cwd` | Exact conversation IDs and resume, file references, tools, approvals, native questions, Auto-edit/Plan modes, model discovery and exact-ID switching, delegation hosting. Context only from ACP `usage_update`. No images. Native permission rules still decide which actions ask. |
+| Antigravity CLI | Installed [`agy acp`](https://antigravity.google/docs/ide/extensions/acp/) (ACP v1, shared ACP adapter) with its cached sign-in, never `authenticate`; original `~/.gemini/antigravity-cli`, trusted `cwd` | Exact conversation IDs and resume, file references, tools, approvals, native questions, Auto-edit/Plan modes, model discovery and exact-ID switching, delegation hosting. Context only from ACP `usage_update`. Images when `initialize` advertises them (1.5.25 does). Native permission rules still decide which actions ask. |
 | Cursor CLI | Installed `cursor-agent acp` after `authenticate` with `cursor_login`; native `~/.cursor`, trusted `cwd` | Shared ACP adapter. `cursor/ask_question` → question card, `cursor/create_plan` → plan approval, answered in the documented `outcome` shape; requests without `sessionId` are attributed by `toolCallId` or the sole active session, else declined. Sign-in stays with `cursor-agent login`; no profile override. |
 | GitHub Copilot CLI | Installed [`copilot --acp --stdio`](https://docs.github.com/en/copilot/reference/acp-server), never `authenticate`; selected `COPILOT_HOME`, trusted `cwd` | Shared ACP adapter. `session/load` replay, tools, approvals, images, models from the `model` config option, Plan mode, delegation hosting. ACP `-32000` before sign-in becomes a `copilot login` hint (`initialize` succeeds signed out, so Settings readiness doesn't prove sign-in). Questions aren't offered (no elicitation form). Its own permission settings decide which actions ask. The saved home is pinned like Claude's: a custom one is set, the default `~/.copilot` stays implicit and an inherited other home is removed, so a session never opens in another home's store. |
 
@@ -540,47 +540,13 @@ not live acceptance.
 
 ## Claude computer use
 
-Claude Code adds its built-in `computer-use` MCP server itself only to
-interactive sessions, so the companion's `--print` sessions would never see it.
-Each launch therefore passes `--mcp-config` with a single stdio entry named
-`computer-use` (the installed `claude` with `--computer-use-mcp`) and adds
-`mcp__computer-use__*` to `--allowedTools`, which is what the CLI's own
-interactive setup does. Claude Code 2.1.308's code serves any stdio entry with
-that name in-process with its session-bound handlers, whatever the command;
-the docs still call computer use unavailable with `-p`, and a live headless
-session has not confirmed it yet ([verification](verification.md)). The CLI keeps
-its own gates: [the project's `/mcp` switch](https://code.claude.com/docs/en/computer-use)
-(off by default, saved per project), a claude.ai Pro or Max plan, its feature
-flag, macOS, and a single computer-use session at a time. Nothing in the
-profile's configuration is written; turning it on stays the user's `/mcp → Enable`
-in an interactive `claude` for that project. User MCP servers stay loaded.
-
-`initialize` declares `supportedDialogKinds: ["computer_use_approval"]`. A
-`request_user_dialog` of that kind becomes an approval offering **Allow this
-session** or Deny, never Allow once or a glance approval, because the grant
-lasts for the CLI session. It lists every app to control, apps already allowed
-or not installed, the extra clipboard and system key requests, and how many
-apps will be hidden; only a long reason is shortened. Allow answers `{behavior:
-"completed", result}` with the CLI's own result shape: every listed installed app
-not already granted (`bundleId`, `displayName`, `grantedAt` in ms), uninstalled
-apps as `not_installed`, and the requested flags. Deny completes with the CLI's
-empty grant (`granted: [], denied: []`, all flags false), as its own Deny does;
-so does one arriving outside a turn. Other dialog kinds are not declared and
-stay unanswered, since the CLI discards error replies and settles them itself.
-A payload with `tccState` means macOS access is missing; it completes with the
-empty grant and a notice naming the missing Accessibility or Screen Recording
-permission. The CLI runs inside Notch Companion's process tree, so macOS is
-expected to list those permissions under Notch Companion (not yet observed); an
-ad-hoc signed rebuild may need them granted again. Unlike the CLI's dialog, the approval does not flag terminals,
-Finder or System Settings as shell, file or settings access, and it grants every
-listed app rather than a capped visible subset.
-
-Chat never depends on the optional server. When a process launched with it
-stops or fails before answering `initialize` (an organization policy setting
-`disableSideloadFlags` refuses any `--mcp-config`), the open is retried once
-without it and with no disconnect event; if that succeeds, a notice says so and
-later sessions skip the entry until the adapter reconnects. A disconnect during
-the launch does not retry.
+Unavailable here. Claude Code adds its built-in `computer-use` server only to
+interactive sessions and [documents it as unavailable with
+`-p`](https://code.claude.com/docs/en/computer-use). It also reserves the name:
+2.1.333 and 2.1.358 refuse a `--mcp-config` entry called `computer-use` and
+report it in every turn's `init`. The companion therefore passes no such entry
+and declares no dialog kind; a `request_user_dialog` stays unanswered, since the
+CLI discards error replies and settles it itself. The runtime note says so.
 
 ## Codex
 
@@ -1056,7 +1022,7 @@ then says its children cannot delegate:
 
 | Harness | Mechanism |
 | --- | --- |
-| Claude Code 2.1.287 | `--allowedTools mcp__notch__*` (Plan: only `orchestrator_capabilities`, `notch_session_list`, `notch_session_wait`, `pending_request_list`, `pending_request_read`); instructions as `appendSystemPrompt` in `initialize`; then the server, bearer header and 65-minute `timeout` via `mcp_set_servers`, so the token never enters argv. No `--strict-mcp-config`, and the delegation server never goes in `--mcp-config` (that carries only [computer use](#claude-computer-use)): user servers stay. A failed registration leaves the session usable with a notice. |
+| Claude Code 2.1.287 | `--allowedTools mcp__notch__*` (Plan: only `orchestrator_capabilities`, `notch_session_list`, `notch_session_wait`, `pending_request_list`, `pending_request_read`); instructions as `appendSystemPrompt` in `initialize`; then the server, bearer header and 65-minute `timeout` via `mcp_set_servers`, so the token never enters argv. No `--mcp-config` or `--strict-mcp-config`: user servers stay. A failed registration leaves the session usable with a notice. |
 | Codex 0.162.1 | Per-thread `config` on `thread/start`/`thread/resume` with only `mcp_servers.notch` (`url`, `http_headers.Authorization`, `tool_timeout_sec: 3900`), keeping user servers. Instructions as `additionalContext` `notch_delegation` (`kind: application`) on the thread's first turn in this process; `developerInstructions` untouched. |
 | ACP (DeepSeek, Cursor, Copilot) | A stdio MCP server in `session/new`/`session/load` `mcpServers`: the companion executable with `--notch-delegation-bridge`, endpoint and token in its `env`. It relays JSON-RPC lines concurrently (65-minute timeout) and answers a revoked token with an error. Instructions come from the server's `initialize`. Without delegation `mcpServers` is `[]`. |
 | Antigravity CLI 1.5.2 | The same stdio bridge in `session/new`/`session/resume` `mcpServers`; agy starts it when the session opens and caches the tool descriptors and server instructions (never the endpoint or token) under its app data `mcp/notch/`. Instructions also go in `_meta.antigravity.systemPrompt.append` on every open when `initialize` advertises it, since agy keeps them only for its process. Nothing is written to its configuration (`agy mcp add` would). |
@@ -1133,7 +1099,7 @@ answer, delivered by the queued-send path with its duplicate protections.
 | OpenCode 1.x | `POST /session/{id}/fork {messageID?}`, same parent caveat. | Not offered yet |
 | Pi | RPC [`fork {entryId}`](https://pi.dev/docs/latest/rpc-commands#fork) (before a user message) and `clone` (whole branch) switch the RPC process to the new session, so a fork needs a second process on the source file. | Not offered yet |
 | Hermes (shared) | `session.branch {count?}` / `branch_whole` on a live session create a new stored session and a live one inside the frontend; `count` counts native rows (tools included), not answers. | Not offered yet |
-| ACP (DeepSeek, Cursor, Copilot, Antigravity) | ACP v1 has no fork; `session/fork` is an unstable proposal none of these advertise here. | No |
+| ACP (DeepSeek, Cursor, Copilot, Antigravity) | ACP v1 has no fork; `session/fork` is an unstable proposal. Antigravity CLI advertises it since 1.5.23 (`sessionCapabilities.fork`); the companion does not use it yet. | No |
 | OpenClaw, Legacy Hermes | None through the Gateway or the protected bridge. | No |
 
 ## Edit from here
@@ -1166,7 +1132,7 @@ the source). A message you send now records its `attachments` (optional on
 
 | Harness | Conversation | Files | Offered |
 | --- | --- | --- | --- |
-| Claude Code | The idle process is reopened with `--resume <id> --resume-session-at <uuid>` (print mode's truncating resume), keeping the chain through the answer before your message (its recorded `native_message_id`). The point is saved as the session's optional `resumeAt` and every reopen resumes at it until the next send is attempted (a definitive send failure keeps it); Start fresh clears it. | File checkpoints (`rewind_files`, `--rewind-files`) are off in print mode unless `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` was set when the edits were made, so not offered. | Your messages after an answer with a recorded ID, never the first or one following a fork's copied history |
+| Claude Code | The idle process is reopened with `--resume <id> --resume-session-at <uuid>` (print mode's truncating resume), keeping the chain through the answer before your message (its recorded `native_message_id`). The point is saved as the session's optional `resumeAt` and every reopen resumes at it until the next send is attempted (a definitive send failure keeps it); Start fresh clears it. | File checkpoints (`rewind_files`, `--rewind-files`) are off in print mode unless `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` was set when the edits were made, so not offered. | Your messages after an answer with a recorded ID, never the first, one following a fork's copied history, or one whose kept answer predates the last compaction: the CLI refuses an ID it compacted away (“No message found”), and the few recent answers it keeps are not told apart. A Compact row marks the app's own compaction; `compact_boundary` inside a turn is saved as `compactedTurnID` |
 | OpenCode 2 | `POST /api/session/{id}/revert/stage {messageID, files}` then `POST …/revert/commit`, which deletes the message and every later one; a failed commit clears the staged revert (`DELETE …/revert`), and a failed history read after a commit still reports success, so the app cuts locally. A failed commit request re-reads history first: the boundary gone means it committed; unreadable, the error says the outcome is unknown. The adapter first refreshes and refuses unless the native message exists and the native user turns from it match the conversation's. Offered only when the server's schema lists all three endpoints (reported as the `rewind` capability). | The same revert with `files: true` restores OpenCode's file snapshots. | Any of your messages |
 | Hermes (shared) | `session.undo` drops the latest user turn and everything after it, durably in its session database. | None. | Your latest message only |
 | Codex | `thread/rollback` is gone from 0.162.1; its `thread/revert {threadId, beforeTurnId}` refuses `legacy` history-mode threads, which this app opens. | None (`thread/revert` leaves files). | No |
@@ -1181,7 +1147,7 @@ Claude Code's `can_use_tool` deny `message` (“The user denied this action:
 OpenCode's permission reply `message` (1.x `reply: reject`, 2.x `decision:
 reject`), which OpenCode hands the agent as the user's feedback. Codex
 app-server decisions, ACP `request_permission` outcomes, Hermes and OpenClaw
-approval decisions, Pi (no approvals) and Claude computer-use grants have no
+approval decisions and Pi (no approvals) have no
 message field, so their requests carry no `deny_reason`.
 Codex question options honor native free-text availability. The companion is not
 a secret-entry or native-dashboard surface: Hermes secure input,
