@@ -6,6 +6,7 @@ import XCTest
     var onConnectionChange: ((Bool, String?) -> Void)?
     var calls: [(String, [String: Any])] = []
     var pausedMethod = "none"
+    var refusedMethod = "none"
     var pending: CheckedContinuation<[String: Any], Error>?
     var created = "fresh"
     var history: [[String: Any]] = []
@@ -17,6 +18,7 @@ import XCTest
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         calls.append((method, params))
         if method == pausedMethod { return try await withCheckedThrowingContinuation { pending = $0 } }
+        if method == refusedMethod { throw CodexClientError.rpc(1, "Refused") }
         switch method {
         case "session.create": return ["session_id": "live-\(created)", "stored_session_id": created, "messages": []]
         case "session.resume":
@@ -301,6 +303,42 @@ import XCTest
         XCTAssertEqual(model.current?.messages.last { $0.role == "user" }?.id, entry.id, "Sent through the normal send path")
     }
 
+    func testALimitNoticeLeavesOnlyWhenItsOwnSessionsTurnStartsAgain() async throws {
+        let notice = "The account limit was reached."
+        // Claude Code reports the limit as an error, Codex as a notice.
+        for event in ["session.error", "runtime.notice"] {
+            transport.calls = []
+            _ = limitStopped()
+            let id = model.currentID!
+            var other = model.sessions[0]
+            other.id = "other-" + event
+            other.runtimeID = "live-" + event
+            model.sessions.append(other)
+            for sid in ["live-old", "live-" + event] { model.receive(event, payload: ["session_id": sid, "message": notice, "limit_reached": true]) }
+
+            let sent = await model.submit(reply: QueuedSend.resumeText, target: other.id)
+            XCTAssertTrue(sent, model.backgroundSendErrors[other.id] ?? "")
+            model.receive("message.start", payload: ["session_id": "live-" + event, "role": "assistant"])
+            XCTAssertEqual(model.errorMessage, notice, "Another session's background send leaves it, even one the same limit stopped")
+
+            // Without a known reset, Continue sends through the same queue.
+            model.sessions[0].limitResets = [:]
+            transport.refusedMethod = "prompt.submit"
+            model.continueTurn(id, turn: "u2")
+            try await wait { model.current?.queuedSends.first?.paused == true }
+            XCTAssertEqual(model.errorMessage, notice, "A refused send leaves it")
+
+            transport.refusedMethod = "none"
+            model.cancelQueuedSend(try XCTUnwrap(model.current?.queuedSends.first?.id))
+            model.sessions[0].limitResets["u2"] = Date()
+            model.resumeAtReset(id, turn: "u2")
+            try await wait { model.current?.queuedSends.isEmpty == true && model.current?.state == .working }
+            XCTAssertEqual(model.errorMessage, notice, "Not before the turn starts")
+            model.receive("message.start", payload: ["session_id": "live-old", "role": "assistant"])
+            XCTAssertNil(model.errorMessage, "The session carries on")
+        }
+    }
+
     func testReturnSendsAndGitActionsRunWhileAResumeWaits() async throws {
         _ = limitStopped()
         model.resumeAtReset(model.currentID!, turn: "u2")
@@ -551,6 +589,7 @@ import XCTest
         let complete = try XCTUnwrap(events.last { $0.0 == "message.complete" })
         XCTAssertEqual(complete.1["status"] as? String, "error")
         XCTAssertEqual(complete.1["limit_reached"] as? Bool, true)
+        XCTAssertEqual(events.last { $0.0 == "runtime.notice" }?.1["limit_reached"] as? Bool, true)
     }
 
     func testCodexCompactionFailureIsReported() async throws {
@@ -612,6 +651,7 @@ import XCTest
         _ = try await client.request("prompt.submit", params: ["session_id": sid, "turn_id": "turn", "text": "go"])
         try await wait { events.contains { $0.0 == "message.complete" } }
         XCTAssertEqual(events.last { $0.0 == "message.complete" }?.1["limit_reached"] as? Bool, true)
+        XCTAssertEqual(events.last { $0.0 == "session.error" }?.1["limit_reached"] as? Bool, true)
         let limits = try XCTUnwrap(events.first { $0.0 == "runtime.rateLimits" }?.1["limits"] as? [RuntimeRateLimit])
         XCTAssertEqual(limits.first?.reached, true)
         XCTAssertEqual(limits.first?.resetsAt, Date(timeIntervalSince1970: 4_102_444_800))

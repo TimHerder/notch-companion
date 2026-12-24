@@ -400,7 +400,7 @@ struct ClaudeProtocolState {
                 : errorCategory == "billing_error" ? "Claude Code reported a billing issue. Check your account in its native setup."
                 : errorCategory == "rate_limit" ? "Claude Code reached its native account limit. Try again when the limit resets."
                 : "Claude Code could not complete this turn. Check native permissions or provider availability."
-            events.append(event("session.error", ["message": message]))
+            events.append(event("session.error", ["message": message, "limit_reached": errorCategory == "rate_limit"]))
         }
         var payload: [String: Any] = ["text": result["result"] as? String ?? text, "status": interrupted ? "interrupted" : failed ? "error" : "complete", "completion_id": result["uuid"] as? String ?? turnID]
         // Its reset comes from the turn's `rate_limit_event`.

@@ -268,12 +268,13 @@ struct CodexProtocolState {
             let text = (messageOrder[tid] ?? []).compactMap { messageTexts[tid]?[$0] }.joined(separator: "\n\n")
             var events = requests.filter { $0.value.threadID == tid }.map { event("clarify.expire", ["request_id": $0.key]) }
             requests = requests.filter { $0.value.threadID != tid }
+            // The account's usage limit, not a provider rate limit; its reset comes from the limit report.
+            let limitReached = (turn["error"] as? [String: Any])?["codexErrorInfo"] as? String == "usageLimitExceeded"
             if let error = turn["error"] as? [String: Any], let message = error["message"] as? String {
-                events.append(event("runtime.notice", ["message": message]))
+                events.append(event("runtime.notice", ["message": message, "limit_reached": limitReached]))
             }
             var payload: [String: Any] = ["text": text, "status": status]
-            // The account's usage limit, not a provider rate limit; its reset comes from the limit report.
-            if (turn["error"] as? [String: Any])?["codexErrorInfo"] as? String == "usageLimitExceeded" { payload["limit_reached"] = true }
+            if limitReached { payload["limit_reached"] = true }
             events.append(event(child ? "subagent.complete" : "message.complete", payload))
             return events
         case "serverRequest/resolved":
