@@ -55,9 +55,32 @@ import XCTest
         for (session, awake) in [(CompanionSession(state: .waiting, updatedAt: now), false),
                                  (CompanionSession(state: .finished, updatedAt: now), false),
                                  (CompanionSession(state: .working, updatedAt: now.addingTimeInterval(-3_601)), false),
+                                 (CompanionSession(nativeActivityUnverified: "Unknown", state: .working, updatedAt: now), false),
+                                 (CompanionSession(state: .waiting, agents: [ChildAgent(id: "c", title: "Child", state: .waiting)], updatedAt: now), false),
                                  (CompanionSession(state: .finished, agents: [ChildAgent(id: "c", title: "Child")], updatedAt: now), true)] {
             XCTAssertEqual(session.needsMacAwake(now: now), awake)
         }
+    }
+
+    /// The session shows its waiting child first, which must not hide the one still working.
+    func testAWaitingChildDoesNotHideAWorkingOne() {
+        model.sessions = [CompanionSession(id: "p", runtimeID: "parent", state: .working)]
+        model.receive("message.start", payload: ["session_id": "parent"])
+        model.receive("subagent.start", payload: ["session_id": "parent", "subagent_id": "working"])
+        model.receive("subagent.start", payload: ["session_id": "parent", "subagent_id": "waiting", "status": "waiting"])
+        model.receive("message.complete", payload: ["session_id": "parent", "text": "Delegated"])
+        XCTAssertEqual(model.sessions[0].displayState, .waiting)
+        let start = Date()
+        for second in stride(from: 0.0, through: 200, by: 40) {
+            model.updateKeepAwake(now: start.addingTimeInterval(second))
+            XCTAssertTrue(held, "\(second) s")
+        }
+        model.receive("subagent.complete", payload: ["session_id": "parent", "subagent_id": "working"])
+        XCTAssertEqual(model.sessions[0].displayState, .waiting)
+        model.updateKeepAwake(now: start.addingTimeInterval(259))
+        XCTAssertTrue(held)
+        model.updateKeepAwake(now: start.addingTimeInterval(260))
+        XCTAssertFalse(held, "Only the child waiting for you is left.")
     }
 
     func testTheSwitchTakesEffectAtOnceAndIsKept() {

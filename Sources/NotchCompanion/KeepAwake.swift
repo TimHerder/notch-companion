@@ -2,9 +2,11 @@ import Foundation
 
 extension CompanionSession {
     /// Work a sleeping Mac would stall. A turn waiting on you is not, and neither is one that
-    /// has said nothing for an hour, so a forgotten dev server cannot drain the battery.
+    /// has said nothing for an hour, so a forgotten dev server cannot drain the battery. A child
+    /// that waits for you leads what the session shows, but not here: another may still be working.
     func needsMacAwake(now: Date = Date()) -> Bool {
-        displayState == .working && now.timeIntervalSince(updatedAt) < 3_600
+        nativeActivityUnverified == nil && now.timeIntervalSince(updatedAt) < 3_600
+            && (state == .working || agents.contains { $0.state == .working })
     }
 }
 
