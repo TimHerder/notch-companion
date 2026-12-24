@@ -502,7 +502,11 @@ final class AppModel: ObservableObject {
                 errorMessage = "\(loaded.unreadable.count) saved \(loaded.unreadable.count == 1 ? "session" : "sessions") could not be read. The files were left untouched in \(RegistryWriter.folder(for: storageURL).path)."
             }
         }
-        if loaded == nil, FileManager.default.fileExists(atPath: storageURL.path) {
+        if let refusal = loaded?.refusal {
+            // Shown, but never saved over what the other copy keeps.
+            persistenceBlocked = true
+            errorMessage = refusal.localizedDescription
+        } else if loaded == nil, FileManager.default.fileExists(atPath: storageURL.path) {
             persistenceBlocked = true
             errorMessage = "Existing session history could not be read. It has been left untouched; restore it before starting new work."
         }

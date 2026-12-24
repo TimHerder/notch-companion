@@ -184,6 +184,44 @@ final class RegistryWriterTests: XCTestCase {
         }
     }
 
+    /// A copy that gave up waiting for another one's save may have read half of each: it never saves that.
+    @MainActor func testWhatWasReadDuringAnotherCopysSaveIsNeverSaved() throws {
+        RegistryWriter.patience = 0.1
+        defer { RegistryWriter.patience = 5 }
+        try RegistryWriter(url: url).write([session("a"), session("b")])
+        let first = RegistryWriter(url: url)
+        _ = first.load()
+        let after = [session("a", "Newer"), session("b")]
+        let ready = DispatchSemaphore(value: 0), publish = DispatchSemaphore(value: 0), done = DispatchGroup()
+        first.flush = { file in
+            // The next list is written and about to replace the one on disk.
+            if file.pathExtension == "new" { ready.signal(); publish.wait() }
+            try RegistryWriter.sync(file)
+        }
+        DispatchQueue.global().async(group: done) { try? first.write(after) }
+        ready.wait()
+        let second = RegistryWriter(url: url)
+        let view = try XCTUnwrap(second.load())
+        XCTAssertNotNil(view.refusal)
+        let suite = "NotchCompanionTests.registry.\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let model = AppModel(storageURL: url, playsSounds: false, client: SilentTransport(), preferences: preferences)
+        XCTAssertEqual(model.sessions.map(\.id), ["a", "b"], "It still shows them.")
+        XCTAssertTrue(model.errorMessage?.hasPrefix("Another copy of Notch Companion") == true, model.errorMessage ?? "no message")
+        publish.signal()
+        done.wait()
+
+        // The launch save, a later one and quitting all leave the other copy's save alone.
+        XCTAssertThrowsError(try second.write([session("b")]))
+        XCTAssertFalse(model.save())
+        model.shutdown()
+        XCTAssertEqual(try stored(), after)
+        XCTAssertEqual(RegistryWriter.read(url)?.unreadable, [])
+        XCTAssertEqual(files, Set(try listed))
+        XCTAssertNil(RegistryWriter(url: url).load()?.refusal, "Reopened, it reads and saves again.")
+    }
+
     /// Two running copies saving at the same moment: one waits for the other, so no list names a file the other removed.
     func testOverlappingSavesOfTwoCopiesNeverLoseAFile() throws {
         try RegistryWriter(url: url).write([session("a"), session("b")])

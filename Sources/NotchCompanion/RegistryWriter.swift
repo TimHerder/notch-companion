@@ -33,6 +33,8 @@ final class RegistryWriter: @unchecked Sendable {
         var unreadable: [String] = []
         /// The bytes of a registry from before sessions had their own files.
         var legacy: Data?
+        /// Read while another running copy may have been saving, so it can be shown but never saved.
+        var refusal: Error?
     }
 
     private let url: URL
@@ -41,6 +43,10 @@ final class RegistryWriter: @unchecked Sendable {
     /// Each session as last saved, and its file. Only touched on `queue`, like the rest.
     private var saved: [String: (session: CompanionSession, file: String)] = [:]
     private var unreadable: [String] = []
+    /// Why this copy may not save: what it read may mix two saves of another one.
+    private var refusal: Error?
+    /// How long to wait for another copy's save.
+    nonisolated(unsafe) static var patience: TimeInterval = 5
     /// A list was published but may not survive a power loss yet; until it does, the files it replaced stay.
     private var unsettled = false
     private var replaced: Set<String> = []
@@ -77,14 +83,19 @@ final class RegistryWriter: @unchecked Sendable {
     func load() -> Saved? {
         queue.sync {
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            // Without the lock it still reads: a registry that cannot be written can be shown.
-            let lock = try? Lock(url)
-            defer { lock?.release() }
+            let lock: Lock
+            do { lock = try Lock(url) } catch {
+                refusal = error
+                var view = Self.read(url)
+                view?.refusal = error
+                return view
+            }
+            defer { lock.release() }
             guard let data = try? Data(contentsOf: url) else { return nil }
             guard let index = Index(data) else { return Self.legacy(data) }
             guard let rows = Self.read(index, in: folder) else { return nil }
             for row in rows { if let session = row.session { saved[session.id] = (session, row.file) } else { unreadable.append(row.file) } }
-            if lock != nil, unreadable.isEmpty { removeStrays(notIn: Set(index.files)) }
+            if unreadable.isEmpty { removeStrays(notIn: Set(index.files)) }
             return Saved(sessions: rows.compactMap(\.session), unreadable: unreadable)
         }
     }
@@ -102,6 +113,7 @@ final class RegistryWriter: @unchecked Sendable {
     }
 
     private func store(_ sessions: [CompanionSession]) throws {
+        if let refusal { throw refusal }
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let lock = try Lock(url)
@@ -222,11 +234,11 @@ final class RegistryWriter: @unchecked Sendable {
         init(_ registry: URL) throws {
             descriptor = open(registry.appendingPathExtension("lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw RegistryWriter.posixError() }
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(RegistryWriter.patience)
             while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
                 guard errno == EWOULDBLOCK || errno == EINTR, Date() < deadline else {
                     close(descriptor)
-                    throw AppError("Another copy of Notch Companion is using the session history.")
+                    throw AppError("Another copy of Notch Companion is using the session history. Quit one of them, then reopen this one.")
                 }
                 usleep(5_000)
             }

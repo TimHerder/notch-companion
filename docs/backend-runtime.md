@@ -1198,7 +1198,9 @@ is always one whole save. Each file and folder is synced before what depends on
 it; a failure after the rename is reported, keeps both saves' files and is tried
 again by the next save. One serial writer keeps saves in the order they were
 asked for, and `sessions.json.lock` (`flock`) makes running copies of the app
-take turns: the last save wins, whole. At launch a session file that cannot be
+take turns: the last save wins, whole. A copy that cannot get the lock at launch
+(it waits 5 s) shows what it read but saves nothing until it is reopened, since
+that may mix two saves. At launch a session file that cannot be
 read stays listed and untouched, and a message names the folder; if none can be
 read, or the list has another version or file names, nothing is read, saved over
 or removed. Unlisted files with this writer's names are removed once a day old. The single
