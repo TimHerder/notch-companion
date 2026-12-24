@@ -299,7 +299,8 @@ import XCTest
         await model.interrupt(sessionID: parentID)
         XCTAssertEqual(model.current?.queuedSends.map(\.text), ["Then check the tests"], "Only the agent's message is dropped")
         XCTAssertEqual(model.current?.queuedSends.first?.paused, true)
-        XCTAssertTrue(try String(contentsOf: storage, encoding: .utf8).contains("Then check the tests"))
+        XCTAssertEqual(makeModel(storage: storage).0.sessions.first { $0.id == childID }?.queuedSends.map(\.text), ["Then check the tests"],
+                       "Already saved: a restart still has it")
         finish(model, childID, text: "", status: "interrupted")
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(transport.prompts(childID).count, 1, "Paused, not sent")
