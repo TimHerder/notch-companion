@@ -121,6 +121,14 @@ on-device speech the two dictation shortcuts are neither registered nor shown. P
 `notch.shortcut.openPanel`, `notch.shortcut.dictate`, `notch.shortcut.ask`
 (empty data = off).
 
+**Keys in the open panel** and the full-session window, through the app's
+Session menu: ⌘N starts a session (the notch reuses an untouched draft), ⌘1 to
+⌘9 open the sessions in the order Your sessions shows them, with its filter and
+search, and ⌘. stops the current turn. In a question, 1 to 9 choose an answer
+and Return replies while no text field has the keyboard; typed into a field they
+are text. A permission request takes no plain key, since its card can appear
+while you type. The welcome takes none of these.
+
 Gaze and blink are continuous, sampled at 60 Hz; one 18 ms exponential filter
 eases gaze, with no second SwiftUI spring. Tracking reaches 1,200 points; the
 expression/blink range is 140 points, and hover-to-open still requires entering
@@ -1095,6 +1103,13 @@ identify selection.
   a session reopened without complete native history (Claude Code, Pi) drops it
   with a notice rather than guess. A send that fails is not retried. Settings → **Resume automatically after
   limit resets** (off by default) schedules it for every limit-stopped turn.
+- **Continue.** The line of the latest turn that was stopped, failed or lost its
+  connection offers **Continue**, which sends “Continue where you left off.” as
+  one ordinary message and leaves the draft alone. Nothing sends it on its own.
+  It is absent while the session works, a send is unconfirmed, a message is
+  queued or a goal is set (it has its own Resume), for Legacy Hermes, and where
+  a known reset offers Resume at reset instead. A send the harness refused
+  returns to the composer, so it leaves no turn to continue.
 - **Goals.** Goal messages (start and each follow-up) are transcript rows
   labelled **Goal** with a scope glyph, like a relayed message; they never
   appear among the queued rows above the field. A goal continues after each

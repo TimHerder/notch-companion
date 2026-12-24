@@ -77,8 +77,14 @@ private struct Transcript: View, Equatable {
                                     model.expandedWork.insert(work.id)
                                     scrolling.stopFollowing()
                                 }
-                            }, resume: session.flatMap { session in shown.resumableTurns.contains(work.turnRowID)
-                                ? { model.resumeAtReset(session.id, turn: work.turnRowID) } : nil }) {
+                            }, next: session.flatMap { session in
+                                let turn = work.turnRowID
+                                if shown.resumableTurns.contains(turn) {
+                                    return ("Resume at reset", "Send “\(QueuedSend.resumeText)” when the limit resets", { model.resumeAtReset(session.id, turn: turn) })
+                                }
+                                return shown.continuableTurn == turn
+                                    ? ("Continue", "Send “\(QueuedSend.resumeText)”", { model.continueTurn(session.id, turn: turn) }) : nil
+                            }) {
                                 ForEach(work.entries) { entry in
                                     switch entry {
                                     case .commentary(let message), .message(let message):
@@ -313,6 +319,7 @@ private struct TranscriptDependencies: Equatable {
     var watchError: String?
     /// Limit-stopped turns that offer Resume at reset.
     var resumableTurns: Set<String> = []
+    var continuableTurn: String?
     /// How each limit-stopped turn's reset reads now ("3:40 PM", or with its date): the wording
     /// follows the day, the time zone and the clock's style, none of which publishes.
     var resetWording: [String] = []
@@ -342,6 +349,7 @@ private struct TranscriptDependencies: Equatable {
             if !derived.latestChanges.isEmpty { gitActionsIdle = model.gitActionsIdle(session.id) }
             watchError = model.pullRequestPolls[session.id]?.error
             resumableTurns = Set(session.limitResets.keys.filter { model.canResumeAtReset(session.id, turn: $0) })
+            continuableTurn = session.latestUserRowID.flatMap { model.canContinueTurn(session.id, turn: $0) ? $0 : nil }
             resetWording = session.limitResets.values.map { SnoozeChoice.time($0) }.sorted()
             choosesRuntime = items.isEmpty && model.canChangeRuntime(session.id)
             noRuntimes = choosesRuntime && model.readyRuntimes.isEmpty
@@ -895,19 +903,19 @@ private struct TurnWorkView<Content: View>: View {
     var work: TurnWork
     var expanded: Bool
     var toggle: () -> Void
-    /// Resume at reset, offered on a limit-stopped turn's line.
-    var resume: (() -> Void)? = nil
+    /// Resume at reset or Continue, offered on the line of the latest turn that ended early.
+    var next: (title: String, help: String, run: () -> Void)? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: PanelTheme.pick(10, 10, 8)) {
             HStack(spacing: 8) {
                 header
-                if let resume {
-                    Button("Resume at reset", action: resume)
+                if let next {
+                    Button(next.title, action: next.run)
                         .buttonStyle(NotchToolbarButtonStyle(height: PanelTheme.current == .instrument ? 20 : 22))
                         .fixedSize()
-                        .help("Send “\(QueuedSend.resumeText)” when the limit resets")
+                        .help(next.help)
                 }
             }
             if expanded && !work.entries.isEmpty {

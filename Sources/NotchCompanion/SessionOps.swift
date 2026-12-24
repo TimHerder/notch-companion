@@ -204,6 +204,24 @@ extension AppModel {
         resumeTimerNeedsUpdate()
     }
 
+    /// The latest turn ended early, on Stop, a failure or a lost connection, and nothing else will move it on:
+    /// no reset to wait for, no queued message, unconfirmed send or goal, which has its own Resume.
+    func canContinueTurn(_ id: String, turn: String) -> Bool {
+        guard let session = sessions.first(where: { $0.id == id }), let outcome = session.turnOutcome[turn] else { return false }
+        return [.interrupted, .failed].contains(outcome) && session.canContinue(turn) && !session.isBusy && !isSubmitting(id)
+            && session.runtime.isSupported && !session.isLegacyPrivate && session.pendingSubmission == nil && session.stagedSubmission == nil
+            && session.queuedSends.isEmpty && session.goal == nil && !canResumeAtReset(id, turn: turn)
+    }
+
+    /// One ordinary message through the queue, so the draft in the composer stays as it is.
+    func continueTurn(_ id: String, turn: String) {
+        guard canContinueTurn(id, turn: turn), let session = sessions.first(where: { $0.id == id }) else { return }
+        update(id) { $0.queuedSends.append(QueuedSend(id: UUID().uuidString, text: QueuedSend.resumeText)); $0.snoozedUntil = nil }
+        guard save() else { update(id) { $0.queuedSends = session.queuedSends; $0.snoozedUntil = session.snoozedUntil }; return }
+        play(.send)
+        processDelegationWakes()
+    }
+
     func sendResumeNow(_ entryID: String) {
         guard let session = current, !isSubmitting(session.id) else { return }
         update(session.id) { target in

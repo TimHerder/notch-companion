@@ -20,7 +20,7 @@ enum NotchCompanionEntry {
 }
 
 @MainActor
-final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
+final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var model: AppModel?
     private var host: NativeHost?
     private var connectTask: Task<Void, Never>?
@@ -59,6 +59,39 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         model?.shutdown()
     }
 
+    /// Keys for the open panel and the full-session window, which are key while they are used.
+    /// Approvals have none: a card can appear while you type.
+    private func sessionMenu() -> NSMenu {
+        let menu = NSMenu(title: "Session")
+        menu.addItem(withTitle: "New Session", action: #selector(newSession(_:)), keyEquivalent: "n")
+        menu.addItem(withTitle: "Stop", action: #selector(stopSession(_:)), keyEquivalent: ".")
+        menu.addItem(.separator())
+        for number in 1...9 {
+            menu.addItem(withTitle: "Session \(number)", action: #selector(openSession(_:)), keyEquivalent: "\(number)").tag = number
+        }
+        for item in menu.items { item.target = self }
+        return menu
+    }
+
+    @objc func newSession(_ sender: Any?) {
+        guard let model else { return }
+        // From the full-session window it must not open the notch too.
+        if NSApp.keyWindow is CompanionPanel { model.startSessionFromNotch() } else { Task { await model.newSession(showPanel: false) } }
+    }
+    @objc func stopSession(_ sender: Any?) { if let model { Task { await model.interrupt() } } }
+    @objc func openSession(_ sender: NSMenuItem) {
+        if let id = model?.listedSession(sender.tag)?.id { model?.selectSession(id) }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let model, !model.page.isWelcome else { return false }
+        switch item.action {
+        case #selector(stopSession(_:)): return model.current?.isBusy == true
+        case #selector(openSession(_:)): return model.listedSession(item.tag) != nil
+        default: return true
+        }
+    }
+
     private func installMainMenu() {
         let mainMenu = NSMenu()
         let applicationItem = NSMenuItem()
@@ -91,6 +124,9 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(findItem)
         editItem.submenu = edit
         mainMenu.addItem(editItem)
+        let sessionItem = NSMenuItem()
+        sessionItem.submenu = sessionMenu()
+        mainMenu.addItem(sessionItem)
         NSApp.mainMenu = mainMenu
     }
 }

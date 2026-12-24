@@ -207,6 +207,12 @@ private development hasn't been re-run against this source snapshot. Known limit
   yet checked live: hover and pressed states of Instrument's white keys, the
   question card's More button and scroller flash, keyboard shortcuts for queued
   messages, and a snooze waking on a real question or approval.
+- Continue and the panel's keys (2026-12-24): when Continue is offered, its one
+  message and the untouched draft, the order ⌘1 to ⌘9 follow, and digits and
+  Return in a question (choosing, several choices, typing into a field, never
+  answering a permission request) are covered by offline tests, the last ones
+  with key events sent to a real window. Not yet checked: the Session menu's
+  keys through the physical notch, and Continue against a live harness.
 - Composer completions: the `/` and `@` triggers, ranking, hint selection,
   the open list owning ↑/↓, Return, Tab and Escape (and not opening under
   marked text), the per-session and per-folder command cache, Claude's
