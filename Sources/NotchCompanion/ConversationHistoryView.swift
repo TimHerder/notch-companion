@@ -1103,6 +1103,7 @@ final class HistoryScrollCoordinator: ObservableObject {
     private weak var scrollView: NSScrollView?
     private var boundsObserver: NSObjectProtocol?
     private var frameObserver: NSObjectProtocol?
+    private var liveScrollObserver: NSObjectProtocol?
     private var wheelMonitor: Any?
     private var isProgrammatic = false
     private var followIntent = true
@@ -1112,6 +1113,8 @@ final class HistoryScrollCoordinator: ObservableObject {
     private var scrollAction: (() -> Void)?
     private var pendingFollow = false
     private var programmaticGeneration = 0
+    /// The document was resized in this layout pass, where SwiftUI also moves the clip view.
+    private var documentResized = false
 
     func attach(_ scroll: NSScrollView) {
         guard scroll !== scrollView else { return }
@@ -1126,7 +1129,21 @@ final class HistoryScrollCoordinator: ObservableObject {
         }
         if let document = scroll.documentView {
             frameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: document, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { if self?.followIntent == true { self?.scheduleBottom() } }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.documentResized = true
+                    DispatchQueue.main.async { [weak self] in self?.documentResized = false }
+                    if self.followIntent { self.scheduleBottom() }
+                }
+            }
+        }
+        // AppKit posts this for the user's own scrolling only: wheel, trackpad, scroller and the
+        // scroll bar's accessibility value. It stops following even while a follow or a layout runs.
+        liveScrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let scroll = self.scrollView, let document = scroll.documentView,
+                      self.distanceToBottom(scroll: scroll, document: document) > 6 else { return }
+                self.userBeganScrolling()
             }
         }
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
@@ -1151,8 +1168,9 @@ final class HistoryScrollCoordinator: ObservableObject {
     func detach() {
         if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
         if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
+        if let liveScrollObserver { NotificationCenter.default.removeObserver(liveScrollObserver) }
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
-        boundsObserver = nil; frameObserver = nil; scrollView = nil
+        boundsObserver = nil; frameObserver = nil; liveScrollObserver = nil; scrollView = nil
         wheelMonitor = nil
     }
 
@@ -1189,6 +1207,9 @@ final class HistoryScrollCoordinator: ObservableObject {
         let distance = distanceToBottom(scroll: scrollView, document: document)
         let atBottom = distance <= 6
         if !atBottom {
+            // Measuring new rows and folding tool groups move the clip view too. The resize
+            // that came with it has already scheduled the return to the end.
+            guard !documentResized else { return }
             // Stop synchronously before a previously queued follow operation
             // executes. LazyVStack can remeasure while the user scrolls upward.
             setFollowing(false)
