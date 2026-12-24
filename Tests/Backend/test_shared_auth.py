@@ -448,20 +448,37 @@ class SharedAuthTests(unittest.TestCase):
             self.skipTest("This Hermes has no provider plugins")
         self.assertTrue(result["ok"])
 
-    def test_claude_plugin_starts_nothing_before_it_is_verified(self):
-        """Hermes's real discovery loads a plugin that probes `claude` on import and in its catalog, as the official one does."""
+    def test_discovery_starts_no_unverified_claude(self):
+        self.discover_claude_plugin(signed=False, isolation="in_process")
+
+    def test_discovery_starts_a_verified_claude(self):
+        self.discover_claude_plugin(signed=True, isolation="in_process")
+
+    def test_hosted_extraction_starts_no_unverified_claude(self):
+        self.discover_claude_plugin(signed=False, isolation="host")
+
+    def test_hosted_extraction_starts_only_a_verified_claude(self):
+        self.discover_claude_plugin(signed=True, isolation="host")
+
+    def discover_claude_plugin(self, signed, isolation):
+        """Hermes's real discovery, with cold caches, loads a plugin that probes `claude` on import and in its catalog, as the official one does."""
         name = "claude-subscription-directsdk-experimental"
         plugin = """
-import os, shutil, subprocess
+import json, os, shutil, subprocess, sys
 from providers import register_provider
 from providers.base import ProviderProfile
 def probe(when):
-    command = os.environ.get("CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND") or "claude"
-    for program in (command, "claude", shutil.which("claude")):
+    command = os.environ.get("CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND")
+    with open(os.path.join(os.environ["HERMES_HOME"], "seen"), "a") as seen:
+        seen.write(json.dumps([when, os.getpid(), command, os.environ.get("DISABLE_AUTOUPDATER")]) + "\\n")
+    # As the official plugin does; in this process also behind its back.
+    in_process = "hermes_shared_auth" in sys.modules
+    for program in (command or "claude", "claude", shutil.which("claude"))[:3 if in_process else 1]:
         try: subprocess.run([program, when], capture_output=True, timeout=10)
         except OSError: pass
 probe("import")
 class Profile(ProviderProfile):
+    def create_client(self, **_): raise RuntimeError("fixture")
     def fetch_models(self, **_): probe("discover"); return ["fixture-model"]
 register_provider(Profile(name="%s", auth_type="external_process", api_mode="chat_completions", base_url="process://fixture",
     process_command="claude", process_command_env_vars=("CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND",), fallback_models=("fixture-model",)))
@@ -475,38 +492,51 @@ from hermes_cli import inventory
 from hermes_cli.config import load_config_readonly
 import providers
 profile = providers.get_provider_profile(guard.CLAUDE_CODE)
-assert profile is not None, "The fixture plugin was not discovered"
-profile.fetch_models()
+hosted = sys.argv[2] == "host"
+assert (profile is None) == hosted, "Hermes was expected to refuse the fixture's own client only in the plugin host"
+if profile: profile.fetch_models()
 context = inventory.load_picker_context()
 for refresh in (False, True): inventory.build_model_options_payload(context, explicit_only=True, refresh=refresh)
-print(json.dumps({"runs": resolve.runs(guard.CLAUDE_CODE), "command": os.environ[guard.CLAUDE_COMMAND]}))
+from hermes_cli import auth
+message = None
+try: resolve(requested=guard.CLAUDE_CODE)
+except auth.AuthError as error: message = error.notch_message
+print(json.dumps({"runs": resolve.runs(guard.CLAUDE_CODE), "command": os.environ[guard.CLAUDE_COMMAND], "message": message, "pid": os.getpid()}))
 """
-        for signed in (False, True):
-            with self.subTest(signed=signed), tempfile.TemporaryDirectory() as directory:
-                home = Path(directory).resolve()
-                folder, tools, started = home / "plugins" / name, home / "bin", home / "started"
-                folder.mkdir(parents=True)
-                tools.mkdir()
-                (folder / "plugin.yaml").write_text(f"name: {name}\nkind: model-provider\nversion: 0.0.1\n")
-                (folder / "__init__.py").write_text(plugin)
-                (home / "config.yaml").write_text(json.dumps({"model": {"provider": "openrouter", "default": "test-model"}, "plugins": {"enabled": [name]}}))
-                (home / ".env").write_text("OPENROUTER_API_KEY=sk-or-v1-offline-fixture\n")
-                (tools / "claude").write_text(f"#!/bin/sh\necho \"$1\" >> '{started}'\n")
-                (tools / "claude").chmod(0o755)
-                result = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", sys.executable, "-B", "-c", child,
-                    "signed" if signed else "unsigned"], cwd=home, capture_output=True, text=True, timeout=60,
-                    env={"HOME": str(home), "HERMES_HOME": str(home), "PATH": f"{tools}:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
-                         "PYTHONPATH": os.pathsep.join((str(SOURCE), str(RESOURCES))), "HERMES_DISABLE_LAZY_INSTALLS": "1"})
-                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-                report = json.loads(result.stdout.strip().splitlines()[-1])
-                ran = started.read_text().split() if started.exists() else []
-                if signed:  # the fixture does probe, so its silence below means something
-                    self.assertEqual({*ran}, {"import", "discover"})
-                    self.assertEqual(report, {"runs": True, "command": str(tools / "claude")})
-                else:
-                    self.assertEqual(ran, [], "An unverified program was started")
-                    self.assertEqual(report, {"runs": False, "command": "/usr/bin/false"})
-
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            folder, tools, started = home / "plugins" / name, home / "bin", home / "started"
+            folder.mkdir(parents=True)
+            tools.mkdir()
+            (folder / "plugin.yaml").write_text(f"name: {name}\nkind: model-provider\nversion: 0.0.1\n")
+            (folder / "__init__.py").write_text(plugin)
+            (home / "config.yaml").write_text(json.dumps({"model": {"provider": "openrouter", "default": "test-model"}, "plugins": {"enabled": [name], "isolation": isolation}}))
+            (home / ".env").write_text("OPENROUTER_API_KEY=sk-or-v1-offline-fixture\n")
+            (tools / "claude").write_text(f"#!/bin/sh\necho \"$1\" >> '{started}'\n")
+            (tools / "claude").chmod(0o755)
+            result = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", sys.executable, "-B", "-c", child,
+                "signed" if signed else "unsigned", isolation], cwd=home, capture_output=True, text=True, timeout=60,
+                env={"HOME": str(home), "HERMES_HOME": str(home), "PATH": f"{tools}:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                     "PYTHONPATH": os.pathsep.join((str(SOURCE), str(RESOURCES))), "HERMES_DISABLE_LAZY_INSTALLS": "1"})
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            report = json.loads(result.stdout.strip().splitlines()[-1])
+            ran = {*started.read_text().split()} if started.exists() else set()
+            seen = [json.loads(line) for line in (home / "seen").read_text().splitlines()]
+            command = str(tools / "claude") if signed else "/usr/bin/false"
+            self.assertEqual(report["command"], command)
+            # Every import and probe, the host's cold extraction included, saw both settings.
+            self.assertEqual({(row[2], row[3]) for row in seen}, {(command, "1")})
+            if isolation == "host":
+                self.assertNotIn(report["pid"], {row[1] for row in seen}, "Nothing was imported here")
+                self.assertFalse(report["runs"])
+                self.assertIn("plugins.isolation: host", report["message"])
+                self.assertEqual(ran, {"import"} if signed else set())
+            elif signed:  # the fixture does probe, so its silence otherwise means something
+                self.assertEqual(ran, {"import", "discover"})
+                self.assertTrue(report["runs"])
+            else:
+                self.assertEqual(ran, set(), "An unverified program was started")
+                self.assertFalse(report["runs"])
 
     def test_api_key_pool_rotates_after_401_without_writing_owner_store(self):
         rows = [{"id": name, "auth_type": "api_key", "source": "manual", "access_token": "offline-key-" + name} for name in ("first", "second")]
