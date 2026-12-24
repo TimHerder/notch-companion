@@ -26,6 +26,20 @@ final class SessionManagementTests: XCTestCase {
         model.receive(name, payload: values.merging(["session_id": "parent"]) { old, _ in old })
     }
 
+    /// macOS asks at logout too, where a "cancel" from an idle app can call the logout off.
+    @MainActor func testAnIdleAppQuitsAtOnceAndABusyOneAsksFirst() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("notch-quit-\(UUID().uuidString)/sessions.json")
+        let model = AppModel(storageURL: file, playsSounds: false, client: ManagementTransport())
+        defer { model.shutdown(); try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        var asked = 0
+        model.activeOperationDecision = { _ in asked += 1; return .cancel }
+        XCTAssertEqual(model.terminationReply(), .terminateNow)
+        model.sessions[0].state = .working
+        XCTAssertEqual(model.terminationReply(), .terminateCancel)
+        for _ in 0..<100 where asked == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(asked, 1)
+    }
+
     func testChildFailureBeforeParentCompletionRemainsRed() {
         let (model, _, file) = fixture()
         defer { cleanUp(model, file) }
@@ -150,6 +164,7 @@ final class SessionManagementTests: XCTestCase {
         try await waitUntil { transport.connectCount == 1 }
         XCTAssertEqual(transport.disconnectCount, 1)
         XCTAssertEqual(transport.connectCount, 1)
+        XCTAssertFalse(transport.connectWasCancelled, "Its requests run in a live task")
         XCTAssertNil(model.deferredOperation)
     }
 
@@ -595,7 +610,9 @@ private final class ManagementTransport: HermesTransport {
     var promptWaiter: CheckedContinuation<[String: Any], Error>?
     var answerWaiter: CheckedContinuation<[String: Any], Error>?
 
-    func connect() async throws { connectCount += 1; onConnectionChange?(true, nil) }
+    var connectWasCancelled = false
+
+    func connect() async throws { connectCount += 1; connectWasCancelled = Task.isCancelled; onConnectionChange?(true, nil) }
     func disconnect() {
         disconnectCount += 1
         promptWaiter?.resume(throwing: HermesClientError.disconnected)

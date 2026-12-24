@@ -715,7 +715,12 @@ extension AppModel {
 
     func cancelDelegatedTree(_ id: String) async {
         await stopDelegatedChildren(of: id)
-        update(id) { $0.delegation?.cancelled = true; $0.delegation?.completionWake = false; $0.queuedSends.removeAll() }
+        update(id) {
+            $0.delegation?.cancelled = true; $0.delegation?.completionWake = false
+            // Your own queued messages are paused, as Stop does in the parent.
+            $0.queuedSends.removeAll { !$0.isUserMessage || $0.resumesTurnID != nil }
+        }
+        pauseQueuedSends(id)
         save()
         if let session = sessions.first(where: { $0.id == id }), session.runtimeID != nil, session.isBusyIgnoringDelegates {
             await interrupt(sessionID: id, cascade: false)
@@ -761,6 +766,7 @@ extension AppModel {
                     }
                 }
                 let ownRequests = parent.runtimeID.map { id in requests.contains { $0.sessionID == id } } ?? false
+                var settled = false
                 if parent.parentTurnComplete, [.working, .waiting].contains(parent.state), parent.nativeActivityUnverified == nil, !ownRequests {
                     if parent.agents.contains(where: { $0.state == .waiting }) { parent.state = .waiting }
                     else if parent.agents.contains(where: { $0.state == .working })
@@ -768,16 +774,16 @@ extension AppModel {
                         parent.state = .working // a wake starts the parent's next turn
                     } else {
                         parent.state = parent.failedCurrentAgents.isEmpty ? .finished : .failed
-                        if parent.state == .finished {
-                            parent.completionID = UUID().uuidString
-                            if parent.parentSessionID == nil {
-                                lastCompletion[parent.id] = Date()
-                                announceCompletion(parent.id)
-                            }
-                        } else if !parent.hasUnreadFailure { parent.completionID = UUID().uuidString }
+                        settled = true
+                        if parent.state == .finished || !parent.hasUnreadFailure { parent.completionID = UUID().uuidString }
                     }
                 }
                 if parent != sessions[index] { sessions[index] = parent; changed = true }
+                // The parent's turn settles with its last child, so a goal continues from here, unannounced.
+                if settled, !goalTurnEnded(parent.id, status: "complete", limitReached: false), parent.state == .finished, parent.parentSessionID == nil {
+                    lastCompletion[parent.id] = Date()
+                    announceCompletion(parent.id)
+                }
             }
             if !changed { break }
         }
@@ -785,24 +791,28 @@ extension AppModel {
         processDelegationWakes()
     }
 
-    /// The session's own turn is over and nothing else is being sent to it.
+    /// A queued message that goes out by itself once its session is free: not paused, not failed in this run, and due.
+    func isDeliverable(_ send: QueuedSend) -> Bool { send.paused != true && send.isDue() && !failedDeliveries.contains(send.id) }
+
+    /// The session's own turn is over, nothing else is being sent to it and no Git action or file restore runs in its checkout.
     func acceptsDelegationSend(_ session: CompanionSession) -> Bool {
         session.runtime.isSupported && !isSubmitting(session.id) && session.pendingSubmission == nil && session.nativeActivityUnverified == nil
             && !session.isBusyIgnoringDelegates && !unfinishedParents.contains(session.id) && (unfinishedChildren[session.id]?.isEmpty ?? true)
+            && !gitActionRunning(near: session.id) && !restoringFiles(near: session.id)
     }
 
     /// A finished result is queued to its parent after the parent's own turn,
     /// or steers that turn where the harness supports it. Queued messages
     /// and question notices go after the turn.
     func processDelegationWakes() {
-        for session in sessions where session.queuedSends.contains(where: { !failedDeliveries.contains($0.id) && $0.paused != true && $0.isDue() && (!$0.waitsForIdle || !session.isBusy) }) && acceptsDelegationSend(session) {
+        for session in sessions where session.queuedSends.contains(where: { isDeliverable($0) && (!$0.waitsForIdle || !session.isBusy) }) && acceptsDelegationSend(session) {
             Task { @MainActor in await self.deliverQueued(session.id) }
         }
         for child in sessions {
             guard let completion = pendingWake(child), let parentID = child.parentSessionID,
                   let parent = sessions.first(where: { $0.id == parentID }), parent.runtime.isSupported,
                   !isSubmitting(parentID), parent.pendingSubmission == nil, parent.nativeActivityUnverified == nil else { continue }
-            let idle = !parent.isBusyIgnoringDelegates && !unfinishedParents.contains(parentID) && (unfinishedChildren[parentID]?.isEmpty ?? true)
+            let idle = acceptsDelegationSend(parent)
             let steer = !idle && parent.runtime.steersTurns && parent.runtimeID != nil && parent.state == .working && !parent.parentTurnComplete
                 && !steerRefused.contains(parentID)
             guard idle || steer else { continue }
@@ -819,7 +829,7 @@ extension AppModel {
 
     private func deliverQueued(_ id: String) async {
         guard let session = sessions.first(where: { $0.id == id }), acceptsDelegationSend(session),
-              var next = session.queuedSends.first(where: { $0.paused != true && $0.isDue() && !failedDeliveries.contains($0.id) && (!$0.waitsForIdle || !session.isBusy) }) else { return }
+              var next = session.queuedSends.first(where: { isDeliverable($0) && (!$0.waitsForIdle || !session.isBusy) }) else { return }
         // Already delivered before a restart, or a question answered meanwhile.
         let answered = next.requestID.map { request in
             let asker = sessions.first { $0.id == next.questionSessionID }?.runtimeID
@@ -1085,7 +1095,7 @@ extension AppModel {
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
-        guard let current = sessions.first(where: { $0.id == target.id }), acceptsDelegationSend(current), current.queuedSends.isEmpty else {
+        guard let current = sessions.first(where: { $0.id == target.id }), acceptsDelegationSend(current), !current.queuedSends.contains(where: isDeliverable) else {
             update(target.id) { $0.queuedSends.append(QueuedSend(id: messageID, text: message, kind: ChatMessage.agentMessage, from: caller.client)) }
             save()
             syncDelegatedChildren()
@@ -1118,7 +1128,7 @@ extension AppModel {
                 if delegationWaits[caller.sessionID] == 0 { delegationWaits.removeValue(forKey: caller.sessionID) }
             }
         }
-        while let session = sessions.first(where: { $0.id == target.id }), session.isBusy || isSubmitting(session.id) || !session.queuedSends.isEmpty {
+        while let session = sessions.first(where: { $0.id == target.id }), session.isBusy || isSubmitting(session.id) || session.queuedSends.contains(where: isDeliverable) {
             guard Date() < deadline, !Task.isCancelled else { return ["sessionId": target.id, "status": sessionStatus(session), "timedOut": true] }
             try? await Task.sleep(for: .milliseconds(250))
         }

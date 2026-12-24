@@ -212,7 +212,9 @@ failed), and are delivered on launch. Their IDs derive from the task and
 occurrence, or from the watch and its message count (`Delegation.derivedID`),
 so a restart finds one already queued or sent and adopts it as the task's last
 run instead of adding another. A failed delivery releases a deferred
-Quit/Reconnect. A
+Quit/Reconnect and does not block Return, Git actions or Edit from here. It is
+tried again after the turn of the next message its session's harness accepts
+(as are other agents' messages and failed wakes), or at the next launch. A
 scheduled run starts its own turn for change cards, like the user's prompt.
 Scheduled tasks live in `scheduled-tasks.json` beside the registry (mode 0600;
 a file that exists but cannot be read or decoded is left untouched and not
@@ -221,7 +223,12 @@ run, catch-up or skip covered.
 
 Queue entries' attachment and pause fields are optional for older registries.
 Stop, failure, disconnect and restart pause the queue (with resume/cancel
-controls); a failed head blocks later entries. Delivery uses the ordinary
+controls); a failed head blocks later entries. An entry goes out by itself
+(`isDeliverable`) unless it is paused, failed in this run or is before its
+`notBefore`; only one that does keeps the session from being idle for Return,
+Git actions and `notch_session_wait`. Nothing is delivered while a Git action,
+or a rewind restoring files, runs in the session's checkout; it follows when
+that ends. Delivery uses the ordinary
 staged/pending protections without overwriting the current draft; after restart
 a staged entry is kept once, not also restored into the editor. After a quit
 during delivery, an entry already in the transcript is dropped on load, and so
@@ -296,7 +303,8 @@ Companion)” in help:
   not announced. Edit rewrites an unsent goal message with the new definition. A
   turn that ends before its send is acknowledged still continues (its own
   delivered entry does not count as queued), and a parent turn that settles
-  when its last native child finishes is evaluated then.
+  when its last child finishes or is stopped (native, app-owned or a side
+  chat) is evaluated then.
 - A user's own message never counts and never pauses the goal. Stop (recorded
   before the interrupt), a failed or interrupted turn, a disconnect, a refused
   goal send (never retried) and a usage limit pause it and drop an unsent
@@ -629,12 +637,15 @@ stored; an already open pull request for the branch is adopted), else the
 compare URL with `title` and `body` opens in the browser. The link is saved as
 the session's optional `pullRequest`. Every action waits for the session tree,
 and every session whose folder shares the checkout (one inside the other), to
-be idle (as worktree cleanup does, plus an unconfirmed staged send) and
+be idle (as worktree cleanup does, plus an unconfirmed staged send, but not
+for a queued message that is paused, failed or not due) and
 first recreates a removed worktree through the send path's `recreateWorktree`;
 a push re-checks idle after that wait. While a commit or push runs, a send to
 any session in that checkout is refused (“Wait for the Git action to finish,
-then send.”), so a new turn's edits cannot join it, and cleanup keeps its
-worktree. A push confirmation covers only the branch and
+then send.”) and queued messages and wakes wait, so a new turn's edits cannot
+join it, and cleanup keeps its worktree. Commit & push is one action:
+nothing starts between the two, and a message that arrives meanwhile does not
+cancel the push. A push confirmation covers only the branch and
 remote it named; if the checkout changed meanwhile, it asks again.
 Snapshots are unchanged: a commit never rewrites a saved summary.
 
@@ -888,7 +899,7 @@ OpenCode 1.x). Reopening reuses a live token. **Cross-agent delegation** in Sett
 | `orchestrator_capabilities {search?}` | Caller's runtime, model and mode (`runtimeMode`/`interactionMode`); every ready harness plus the caller's, with up to 12 models (50 with `search`), efforts, `runtimeModes`, `canRunChildTask` and constraints; `maxBatchThreads: 20`. Catalogs load as explicit model requests. |
 | `delegate_task` | `{task ≤120,000, target{runtime, model?, options{effort}?}, title?, role?, isolation: shared\|worktree, mode: async\|wait, timeoutMs?, clientRequestId? ≤256, runtimeMode?, interactionMode?}` → `{taskId, childSessionId, runtime, model, title, status, workState, summary, hasPendingQuestion, pendingApproval, waitTimedOut, next?}`. `parent_not_active` unless the caller's turn is live. |
 | `task_status {taskId}` | Same shape, caller's tasks only (`task_not_found`). A settled result read here is acknowledged and will not wake. |
-| `task_cancel {taskId}` | Stops the child's subtree depth-first, drops its wake and queued messages. |
+| `task_cancel {taskId}` | Stops the child's subtree depth-first, drops its wake and agents' queued messages, and pauses the user's own. |
 | `create_sessions {sessions[1…20]{prompt?, title?, target?, runtimeMode?, interactionMode?}, clientRequestId?}` | Ordinary top-level sessions in the caller's folder; a prompt is sent first. Same target, mode and trust rules; needs an active turn. |
 | `notch_session_list {projectPath?, statuses?, titleContains?, includeSubagents?, cursor?, limit? ≤100}` | Companion sessions of a folder (default: caller's), newest first. |
 | `notch_session_read {sessionId?, view? messages\|activity, afterPosition?, limit? ≤100, maxCharsPerItem? ≤50,000}` | Positioned items, paged by `nextPosition`. Reading a child's final answer acknowledges it. |
@@ -915,7 +926,8 @@ broader mode than the caller (Inherit target needs a Full access or Inherit
 caller; an Inherit caller reaches only Ask and Plan targets). Waiting messages
 go to the target's `queuedSends` and the background send path once its turn
 ends; one already in history after restart is dropped, and one the harness
-refuses stays queued for the next launch rather than retrying on every event.
+refuses stays queued until the session's next accepted send or the next launch
+rather than retrying on every event.
 
 **Children.** A child is an ordinary session of its target harness and default
 profile in the parent's folder (OpenClaw keeps its agent workspace), with
@@ -990,7 +1002,8 @@ pointing at `task_status`. While a Codex parent runs, the wake steers that turn
 steer waits for the turn end and that parent is not steered again until then. A
 wake that lost the parent to another send waits for that turn. After a crash, an
 undelivered wake is sent; one received or held as an unconfirmed send is not. A
-failed wake send is kept for the next launch, not retried in a loop.
+failed wake send is kept for the parent's next accepted send or the next
+launch, not retried in a loop.
 
 **Change summaries.** Each child's settled snapshots fold into the parent
 `TurnChanges` of the delegating turn (`ChildAgent.turnID`) as `delegated`, one
@@ -1008,8 +1021,10 @@ to the child; a rename shows on the next settled turn.
 `ChildAgent` rows with `sessionID`, `runtime` and `role`, so busy, attention,
 team counts and Quit/Reconnect waiting treat them like native children. A parent
 whose turn ended stays Working while a child works or a wake is due. **Stop**
-interrupts the parent then its children depth-first and drops their wakes;
-`interrupt(cascade: false)` leaves them running. Pending child creation is
+interrupts the parent then its children depth-first, drops their wakes and
+agents' queued messages and pauses the user's own there; the user's next message
+to such a child continues it. `interrupt(cascade: false)` leaves them running.
+Pending child creation is
 tracked under its parent before catalog or worktree preparation; cascading Stop,
 Reconnect and shutdown cancel it, and a cancelled preparation never registers or
 sends a child (created worktrees remain). A client closing its connection
@@ -1111,8 +1126,8 @@ current native session, using the harness's own rewind, then returns the
 message's text and files to the composer (ahead of any newer draft, as a failed
 send does); nothing is sent. It runs after confirmation, with the session tree
 idle: no turn, child, staged or unconfirmed send, open question or approval,
-queued message (the user's, a goal's or an automation's) or Git action in that
-checkout. Restoring files also waits for
+queued message (the user's, a goal's or an automation's, unless its delivery
+failed) or Git action in that checkout. Restoring files also waits for
 every other session working in the same folder, and while it runs no session in
 that checkout may start a turn. While it runs the session counts as submitting.
 A steer is never a rewind point: it continues an earlier row's turn, whose
@@ -1123,7 +1138,8 @@ harness's error. Success removes those rows, their tools, change summaries,
 turn ends, outcomes, token reports and limit resets, and native agents of the
 removed turns; app-owned children those turns started are archived, not
 deleted, and no result whose wake left the conversation (nor any result of
-those children) wakes the parent again: their `completionWake` is cleared.
+those children) wakes the parent again: their `completionWake` is cleared, and
+a Resume at reset waiting in those children is dropped.
 Removed goal turns leave the goal's `turns` count, its `turnID` clears when
 that turn was removed, and the goal pauses until Resume; no queued entry keeps
 a `resumesTurnID` of a removed turn. Where the adapter returns native history it replaces the current
@@ -1207,8 +1223,8 @@ protection persists. Resume reconciles the intent against recorded user turns
 before another send; a missing submitted record is never guessed away. A worktree session's
 worktree is created or recreated after the staging record and before the send
 intent, so a Git failure restores the draft like any setup failure. Git
-actions on a change card wait for the same idle state as worktree cleanup and
-never run while a send is staged or unconfirmed. Start fresh is refused while any of
+actions on a change card wait for an idle session tree and never run while a
+send is staged or unconfirmed. Start fresh is refused while any of
 this is pending, and the turns, receipts and change summaries of earlier native
 sessions stay with their rows. Busy
 native conversations are observed without appending competing turns.

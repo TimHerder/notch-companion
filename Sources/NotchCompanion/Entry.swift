@@ -49,8 +49,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationApproved, let model else { return .terminateNow }
-        Task { await model.requestQuit() }
-        return .terminateCancel
+        return model.terminationReply()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

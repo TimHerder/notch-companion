@@ -347,4 +347,46 @@ import XCTest
         XCTAssertTrue(transport.prompts[0].hasPrefix("Goal: New"))
         XCTAssertNil(goal?.pause)
     }
+
+    func testAnAppOwnedChildFinishingAfterItsParentContinuesTheGoalUnannounced() async throws {
+        var posted: [SystemNotice] = []
+        model.postSystemNotice = { posted.append($0) }
+        var chat = CompanionSession(id: "chat", runtimeID: "chat", title: "Side chat", workspacePath: folder.path)
+        chat.runtime = .codex
+        chat.parentSessionID = id
+        chat.forkedFrom = ForkRecord(sourceSessionID: id, sourceTitle: "T", sourceStoredID: "stored", userMessageIDs: ["u"], latest: true)
+        model.sessions.append(chat)
+        model.sessions[0].agents = [ChildAgent(id: "side-chat:chat", title: "Side chat", state: .idle, turnID: "side-chat:chat", sessionID: "chat")]
+        // The goal turn ends while the side chat works, then the side chat's own turn ends.
+        func endTurnBeforeChat(_ answer: String, after count: Int, chat status: String = "complete") async throws {
+            try await wait { transport.prompts.count == count && model.current?.isBusy == true }
+            model.receive("message.start", payload: ["session_id": "chat", "role": "assistant"])
+            try await endTurn(answer, after: count)
+            XCTAssertEqual(model.current?.isBusy, true)
+            model.receive("message.complete", payload: ["session_id": "chat", "text": "Answer.", "status": status])
+        }
+        model.startGoal(id, objective: "Ship it", cap: 10)
+        try await endTurnBeforeChat("First step.", after: 1)
+        // One the user stopped settles the turn the same way.
+        try await endTurnBeforeChat("Second step.", after: 2, chat: "interrupted")
+        try await wait { transport.prompts.count == 3 }
+        XCTAssertEqual(goal?.turns, 3)
+        XCTAssertTrue(posted.isEmpty, "A turn whose follow-up is queued is not announced")
+        try await endTurnBeforeChat("Shipped.\n\nGOAL COMPLETE", after: 3)
+        try await settle()
+        XCTAssertNil(goal)
+        XCTAssertEqual(transport.prompts.count, 3)
+        XCTAssertEqual(posted.map(\.sessionID), [id], "Announced once")
+    }
+
+    func testAGoalMessageDuringAGitActionWaitsForIt() async throws {
+        model.gitActions(for: id).working = "Pushing…"
+        model.startGoal(id, objective: "Ship it", cap: 10)
+        try await settle()
+        XCTAssertTrue(transport.prompts.isEmpty)
+        XCTAssertNil(goal?.pause)
+        model.gitActions(for: id).working = nil
+        try await wait { transport.prompts.count == 1 }
+        XCTAssertEqual(goal?.turns, 1)
+    }
 }

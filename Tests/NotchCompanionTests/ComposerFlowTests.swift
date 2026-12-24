@@ -456,4 +456,28 @@ import SwiftUI
         XCTAssertNil(older.prePlanPermissionMode)
         XCTAssertEqual(older.planReadyTurnID, "turn", "An older save shows its plan again")
     }
+
+    func testStopDuringASendThatThenFailsLeavesTheSessionUsable() async throws {
+        await model.newSession(showPanel: false, runtime: .codex)
+        func stopThenFail(_ error: Error) async throws {
+            model.draft = "Go"
+            transport.pausedMethod = "prompt.submit"
+            let send = Task { await model.send() }
+            try await waitForRequest()
+            await model.interrupt()
+            transport.pausedMethod = "none"
+            transport.finish(.failure(error))
+            await send.value
+        }
+        try await stopThenFail(BusyInputRejection(message: "Rejected"))
+        XCTAssertFalse(model.hasActiveWork, "No turn is left to wait for")
+        XCTAssertEqual(model.draft, "Go")
+
+        // Unconfirmed instead: Quit still counts it, and Check last send reads the native history.
+        try await stopThenFail(AppError("Timed out"))
+        XCTAssertNotNil(model.current?.pendingSubmission)
+        XCTAssertTrue(model.hasActiveWork)
+        await model.send()
+        XCTAssertEqual(transport.calls.last?.0, "session.resume")
+    }
 }

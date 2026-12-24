@@ -13,7 +13,8 @@ import XCTest
     var subagents: [[String: Any]] = []
     var parentComplete: Bool?
     var onOpen: (() -> Void)?
-    func connect() async throws { connections += 1 }
+    var onConnect: (() async throws -> Void)?
+    func connect() async throws { connections += 1; try await onConnect?() }
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         calls.append((method, params))
         if method == "session.create" || method == "session.resume" {
@@ -376,5 +377,31 @@ import XCTest
         model.receive("message.complete", payload: ["session_id": "live", "text": "settled result", "status": "complete"])
         XCTAssertEqual(model.current?.state, .finished)
         XCTAssertEqual(model.current?.latestResponse, "settled result")
+    }
+
+    func testAFailedConnectionKeepsTheToolsOfASessionStillConnecting() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "multi-runtime-\(UUID().uuidString)", preferences = UserDefaults(suiteName: suite)!
+        preferences.set([RuntimeKind.codex.rawValue: RuntimeRoute.defaultProfile(.codex, defaults: preferences)], forKey: "runtime.configuredProfiles")
+        let slow = MultiRuntimeFixture(), broken = MultiRuntimeFixture()
+        var connected: CheckedContinuation<Void, Never>?
+        slow.onConnect = { await withCheckedContinuation { connected = $0 } }
+        broken.onConnect = { throw AppError("Not installed.") }
+        let router = RuntimeRouter { $0.runtime == .codex ? slow : broken }
+        let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: router, preferences: preferences)
+        defer { model.shutdown(); preferences.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        await model.newSession(showPanel: false, runtime: .codex)
+        let id = try XCTUnwrap(model.currentID)
+        model.draft = "Go"
+        let send = Task { await model.send() }
+        for _ in 0..<200 where connected == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try? await router.connect(RuntimeRoute(runtime: .pi, profileID: RuntimeRoute.defaultProfile(.pi, defaults: preferences)))
+        connected?.resume()
+        await send.value
+        XCTAssertNotNil(slow.calls.first { $0.0 == "session.create" }?.1["delegation"])
+        XCTAssertTrue(model.delegationServer.hasGrant(sessionID: id), "The token the harness was opened with still works")
+        // A disconnect of everything still revokes it.
+        router.disconnect()
+        XCTAssertFalse(model.delegationServer.hasGrant(sessionID: id))
     }
 }

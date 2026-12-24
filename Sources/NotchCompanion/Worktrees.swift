@@ -186,8 +186,10 @@ extension AppModel {
     /// Settings' rule for a top-level session, whose children's worktrees follow it.
     /// The whole tree must be idle: nothing running, sending, queued or being delegated.
     func worktreeCleanupDue(_ session: CompanionSession, now: Date = Date()) -> Bool {
-        // A commit or push in progress keeps its worktree.
-        guard treeIsIdle(session.id), !([session.id] + delegatedDescendants(of: session.id)).contains(where: { gitActionControllers[$0]?.working != nil }) else { return false }
+        // A commit or push in progress keeps its worktree, and so does any queued message, which needs it later.
+        guard treeIsIdle(session.id), !([session.id] + delegatedDescendants(of: session.id)).contains(where: { id in
+            gitActionControllers[id]?.working != nil || sessions.first { $0.id == id }?.queuedSends.isEmpty == false
+        }) else { return false }
         switch removeWorktrees {
         case .archived: return session.isArchived || isAutoArchived(session, now: now)
         case .inactive:
@@ -196,12 +198,14 @@ extension AppModel {
         }
     }
 
-    /// Nothing in a session's tree is running, sending, unconfirmed, queued or being delegated.
+    /// Nothing in a session's tree is running, sending, unconfirmed, about to be sent or being delegated. A queued
+    /// message that failed, is paused, is not due or waits for a Git action in this checkout starts nothing.
     func treeIsIdle(_ id: String) -> Bool {
         let tree = [id] + delegatedDescendants(of: id)
         let idle = tree.allSatisfy { id in
             guard let member = sessions.first(where: { $0.id == id }) else { return true }
-            return !member.isBusy && member.pendingSubmission == nil && member.stagedSubmission == nil && member.queuedSends.isEmpty
+            return !member.isBusy && member.pendingSubmission == nil && member.stagedSubmission == nil
+                && !(member.queuedSends.contains(where: isDeliverable) && acceptsDelegationSend(member))
                 && !isSubmitting(id) && !unfinishedParents.contains(id) && (unfinishedChildren[id]?.isEmpty ?? true)
         }
         return idle && !delegationCreations.values.contains(where: { tree.contains($0.parentID) })

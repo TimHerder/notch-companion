@@ -170,7 +170,8 @@ final class RuntimeRouter: RuntimeTransport {
         states[route] = (connected, message ?? "\(route.title) \(connected ? "connected" : "disconnected")")
         if !connected { bindings = bindings.filter { $0.value.route != route } }
         onEvent?("runtime.connection", ["route": route.eventKey, "connected": connected, "message": states[route]!.message])
-        onConnectionChange?(states.values.contains(where: { $0.connected }), message)
+        // Another route still connecting is not a full disconnect, which would revoke its session's delegation token.
+        onConnectionChange?(states.values.contains(where: { $0.connected }) || connecting.keys.contains { $0 != route }, message)
     }
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {

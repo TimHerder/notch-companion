@@ -79,9 +79,11 @@ extension AppModel {
             return requests.contains { $0.sessionID == runtimeID }
         }
         if asking { return "Answer the open question or approval first." }
-        if session.queuedSends.contains(where: { $0.kind == ChatMessage.goal }) { return "Pause the goal, or wait for its next message to be sent." }
-        if session.queuedSends.contains(where: \.isAutomation) { return "Wait for the scheduled message to be sent, or cancel it." }
-        if !session.queuedSends.isEmpty { return "Send or cancel the queued messages first." }
+        // One that failed in this run is not on its way, and only yours has a row to cancel.
+        let queued = session.queuedSends.filter { $0.isUserMessage || !failedDeliveries.contains($0.id) }
+        if queued.contains(where: { $0.kind == ChatMessage.goal }) { return "Pause the goal, or wait for its next message to be sent." }
+        if queued.contains(where: \.isAutomation) { return "Wait for the scheduled message to be sent, or cancel it." }
+        if !queued.isEmpty { return "Send or cancel the queued messages first." }
         if gitActionRunning(near: session.id) { return "Wait for the Git action to finish." }
         if !treeIsIdle(session.id) { return "Wait for this session and its delegated work to finish." }
         if files, !gitActionsIdle(session.id) { return "Another session is working in this folder, and restoring files could undo its edits." }
@@ -148,6 +150,7 @@ extension AppModel {
         if files { restoringFilesSessionIDs.insert(id) }
         defer {
             rewindingSessionIDs.remove(id); backgroundSubmissions.remove(id); restoringFilesSessionIDs.remove(id)
+            processDelegationWakes()
             scheduleDeferredOperationIfIdle()
         }
         var requested = false
@@ -218,7 +221,9 @@ extension AppModel {
             target.attachments.insert(contentsOf: available.filter { !staged.contains($0.id) }, at: 0)
             target.updatedAt = Date()
         }
-        for child in children { update(child) { $0.isArchived = true; $0.snoozedUntil = nil; $0.isPinned = false } }
+        for child in children {
+            update(child) { $0.isArchived = true; $0.snoozedUntil = nil; $0.isPinned = false; $0.queuedSends.removeAll { $0.resumesTurnID != nil } }
+        }
         // A result whose wake left the conversation, or from a child of a removed turn, never wakes the parent again.
         let wakes = Set(removed.map(\.id))
         for child in sessions where child.parentSessionID == id && child.delegation != nil

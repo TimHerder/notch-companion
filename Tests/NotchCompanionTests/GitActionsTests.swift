@@ -7,8 +7,11 @@ import XCTest
     func connect() async throws {}
     func disconnect() {}
     var calls: [(String, [String: Any])] = []
+    /// Accepts prompts, telling the test the moment one arrives.
+    var onSubmit: (() -> Void)?
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         calls.append((method, params))
+        if method == "prompt.submit", let onSubmit { onSubmit(); return [:] }
         guard method == "session.draft_title" else { throw AppError("Not connected.") }
         return ["title": "Tidy the readme"]
     }
@@ -274,6 +277,43 @@ import XCTest
         XCTAssertNil(controller.form)
     }
 
+    func testMessagesArrivingDuringCommitAndPushWaitForBoth() async throws {
+        let (repository, remote) = try makeRepository()
+        try Data("two\n".utf8).write(to: repository.appendingPathComponent("README.md"))
+        var session = CompanionSession(id: "s", runtimeID: "rt-s", title: "Fix the readme", state: .finished, workspacePath: repository.path)
+        session.runtime = .codex
+        session.worktree = SessionWorktree(repository: repository.path, project: repository.path, branch: "notch/fix-1a2b3c4d", path: repository.path, base: "main")
+        session.queuedSends = [QueuedSend(id: "mine", text: "Next step", paused: true)]
+        let model = makeModel(session: session)
+        model.connection = true
+        let transport = try XCTUnwrap(model.client as? IdleTransport)
+        var pushedBeforeSend: Bool?
+        transport.onSubmit = { [self] in
+            guard pushedBeforeSend == nil else { return }
+            pushedBeforeSend = (try? git(["rev-list", "--count", "notch/fix-1a2b3c4d"], at: remote)) == "2\n"
+        }
+        let controller = model.gitActions(for: "s")
+        await controller.refresh()
+        controller.message = "Two"
+        XCTAssertTrue(model.gitActionsIdle("s"), "A paused message is not work")
+        var done = false
+        Task { await controller.commit(thenPush: true); done = true }
+        while controller.working == nil, !done { await Task.yield() }
+        model.resumeQueuedSends()
+        model.update("s") { $0.queuedSends.append(QueuedSend(id: "watch", text: "CI failed", kind: ChatMessage.pullRequestWatch)) }
+        // Any session's event looks for messages to send, at any point of the two.
+        while !done { model.processDelegationWakes(); await Task.yield() }
+        XCTAssertNil(controller.error)
+        XCTAssertEqual(controller.notice, "Pushed notch/fix-1a2b3c4d to origin.")
+        for _ in 0..<200 where pushedBeforeSend == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(pushedBeforeSend, true, "Nothing starts between Commit and Push")
+        XCTAssertEqual(transport.calls.filter { $0.0 == "prompt.submit" }.compactMap { $0.1["text"] as? String }, ["Next step"])
+        model.receive("message.complete", payload: ["session_id": "rt-s", "text": "Done."])
+        for _ in 0..<200 where model.sessions[0].queuedSends.isEmpty == false { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(transport.calls.last { $0.0 == "prompt.submit" }?.1["text"] as? String, "CI failed")
+        XCTAssertTrue(model.failedDeliveries.isEmpty)
+    }
+
     func testClaudeDraftsTheSubjectOtherHarnessesFillIt() async throws {
         let (repository, _) = try makeRepository()
         try Data("two\n".utf8).write(to: repository.appendingPathComponent("README.md"))
@@ -382,6 +422,9 @@ import XCTest
         XCTAssertTrue(model.worktreeCleanupDue(model.sessions[0]))
         model.gitActions(for: "s").working = "Pushing…"
         XCTAssertFalse(model.worktreeCleanupDue(model.sessions[0]))
+        model.gitActions(for: "s").working = nil
+        model.sessions[0].queuedSends = [QueuedSend(id: "q", text: "Later", paused: true)]
+        XCTAssertFalse(model.worktreeCleanupDue(model.sessions[0]), "A queued message still needs it")
     }
 
     func testWorktreeRecordsItsBaseAndOldRecordsDecode() throws {
