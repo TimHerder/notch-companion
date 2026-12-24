@@ -68,7 +68,10 @@ private development hasn't been re-run against this source snapshot. Known limit
   rewind or physical interaction has been run. Unverified: whether Claude's
   truncating resume rewrites its transcript on disk or only branches it at the
   next send (the app resumes at the same answer until a send either way), and
-  OpenCode's `files` flag on a real snapshot. Codex 0.162.1 has no rewind for
+  OpenCode's `files` flag on a real snapshot. On 2.1.358 (2026-12-24, loopback
+  stub, no live prompt) the truncating resume accepted the answer of a turn that
+  compacted and refused an older one; a fork still accepted the older one.
+  Codex 0.162.1 has no rewind for
   the legacy-history threads this app opens, and Pi, ACP, OpenClaw, Legacy
   Hermes and OpenCode 1.x aren't offered ([matrix](backend-runtime.md#edit-from-here)).
 - Cursor CLI: not installed here, so prompts and delegation hosting are covered
@@ -89,7 +92,9 @@ private development hasn't been re-run against this source snapshot. Known limit
   starting from the session. Still unverified with a real prompt: question and
   MCP tool-call shapes, ACP `usage_update`, whether `session/set_model` stays
   per-session, and resuming an older stream-json conversation that has content.
-  No images. Running `agy acp` lets agy's own self-updater run.
+  Running `agy acp` lets agy's own self-updater run. 1.5.25 (2026-12-24):
+  `initialize` in a signed-out throwaway home only; it advertises images and
+  `session/fork`. No image has been sent.
 - Hermes: delegation hosting relies on Hermes 0.22.3 internals and fails closed
   with a notice if they change. Checked against the installed 0.22.3 with a
   throwaway frontend and no model call; no live delegating prompt yet.
@@ -118,9 +123,10 @@ private development hasn't been re-run against this source snapshot. Known limit
   generated protocol schema; Pi's `compact` RPC and events from its installed
   RPC documentation; Claude Code's `/compact` and `compact_boundary` from the
   Agent SDK's slash-command documentation, not a print-mode prompt; Hermes's
-  `session.compress` result and resume-to-tip from the installed 0.22.3 source. Not yet
-  checked live: whether Claude Code 2.x accepts `/compact` as stream-json input
-  and what its result frame holds, whether Codex reports the reached window
+  `session.compress` result and resume-to-tip from the installed 0.22.3 source. Claude
+  Code 2.1.358 accepts `/compact` as stream-json input and reports
+  `compact_boundary` before its result (loopback stub). Not yet checked live:
+  whether Codex reports the reached window
   before or after the failed turn, and Claude's `rate_limit` category on a real
   limit stop. Legacy Hermes, OpenCode, ACP agents and OpenClaw offer no Compact.
 - Goals (2026-11-16): the companion loop is covered by unit tests (marker
@@ -145,15 +151,17 @@ private development hasn't been re-run against this source snapshot. Known limit
   ran). OpenCode 1.x and the ACP title update for Cursor and DeepSeek are
   covered by fixtures only.
 
-- Claude computer use: the launch entry, dialog declaration, session-scoped
-  approval, grant/deny/missing-permission/idle replies, undeclared kinds and the
-  retry without the entry after a refused launch are covered by protocol
-  fixtures shaped from Claude Code 2.1.308's own dialog code. Checked live against 2.1.308 with
-  no prompt: a session opens with the entry and the declaration, and in a project
-  where `/mcp` has not enabled `computer-use` the server is not added. Not yet
-  checked live: a project with `computer-use` enabled, a real `request_access`
-  payload, a granted screenshot or click, and which app macOS lists for the
-  permissions.
+- Claude computer use: unavailable. Installed 2.1.333 and 2.1.358 refused the
+  companion's former launch entry as a reserved name in every turn's `init`, with
+  the project's `/mcp` switch off and on, so the entry and its approval were
+  removed.
+- Claude Code 2.1.358 (2026-12-24): driven over the companion's stream-json
+  requests in a sandboxed throwaway configuration, with a loopback stub answering
+  as the model, so no live model prompt: `initialize`, models, efforts and
+  Ultracode, permission modes, approval, question, subagent, steer, interrupt,
+  title, `/compact` as stream input, resume, fork and truncating resume. Four
+  turns with the companion's launch arguments reported no `init` error.
+  Not yet checked: a signed-in account and the app window itself.
 - Claude Code Ultracode: the `apply_flag_settings`/`get_settings` shapes were
   checked live against Claude Code 2.1.308 with no prompt (throwaway
   `--no-session-persistence` frontend), including keeping an `--effort ultracode`

@@ -346,6 +346,8 @@ struct CompanionSession: Identifiable, Codable, Equatable {
     var pullRequestWatch: PullRequestWatch? = nil
     /// Claude Code: the answer a rewound conversation resumes at until its next send.
     var resumeAt: String? = nil
+    /// Claude Code: the turn during which it last compacted its context; it cannot rewind to an earlier answer.
+    var compactedTurnID: String? = nil
     var queuedSends: [QueuedSend] = []
     /// The definition of done this session works toward across turns.
     var goal: SessionGoal? = nil
@@ -514,7 +516,7 @@ extension CompanionSession {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, runtimeID, storedID, title, state, messages, tools, agents, changes, createdAt, updatedAt, draft, attachments, workspacePath, parentTurnComplete, completionID, acknowledgedCompletionID, isArchived, runtime, profileID, isLegacyPrivate, migratedFromSessionID, nativeSubmissionAttempted, pendingSubmission, stagedSubmission, modelOverride, permissionMode, fullAccessConfirmed, turnTokens, turnUsage, turnEndedAt, turnOutcome, runtimeInfo, trustedProjectPath, nativeActivityUnverified, parentSessionID, delegation, queuedSends, lastSeenAt, snoozedUntil, isPinned, prePlanPermissionMode, planReadyDismissedTurnID, planTurnID, titleIsAutomatic, worktreeBase, worktree, pullRequest, earlierStoredIDs, limitResets, forkedFrom, pullRequestWatch, goal, resumeAt
+        case id, runtimeID, storedID, title, state, messages, tools, agents, changes, createdAt, updatedAt, draft, attachments, workspacePath, parentTurnComplete, completionID, acknowledgedCompletionID, isArchived, runtime, profileID, isLegacyPrivate, migratedFromSessionID, nativeSubmissionAttempted, pendingSubmission, stagedSubmission, modelOverride, permissionMode, fullAccessConfirmed, turnTokens, turnUsage, turnEndedAt, turnOutcome, runtimeInfo, trustedProjectPath, nativeActivityUnverified, parentSessionID, delegation, queuedSends, lastSeenAt, snoozedUntil, isPinned, prePlanPermissionMode, planReadyDismissedTurnID, planTurnID, titleIsAutomatic, worktreeBase, worktree, pullRequest, earlierStoredIDs, limitResets, forkedFrom, pullRequestWatch, goal, resumeAt, compactedTurnID
     }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -570,6 +572,7 @@ extension CompanionSession {
         forkedFrom = try values.decodeIfPresent(ForkRecord.self, forKey: .forkedFrom)
         pullRequestWatch = try? values.decodeIfPresent(PullRequestWatch.self, forKey: .pullRequestWatch)
         resumeAt = try values.decodeIfPresent(String.self, forKey: .resumeAt)
+        compactedTurnID = try values.decodeIfPresent(String.self, forKey: .compactedTurnID)
         queuedSends = try values.decodeIfPresent([QueuedSend].self, forKey: .queuedSends) ?? []
         // A goal this build cannot read is dropped rather than the conversation.
         goal = try? values.decodeIfPresent(SessionGoal.self, forKey: .goal)

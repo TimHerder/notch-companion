@@ -2403,6 +2403,7 @@ final class AppModel: ObservableObject {
             var info = sessions[index].runtimeInfo ?? RuntimeSessionInfo()
             info.merge(payload, runtime: sessions[index].runtime)
             sessions[index].runtimeInfo = info
+            if payload["context_compacted"] as? Bool == true { sessions[index].compactedTurnID = turnID }
             // The runtime's running total for the current turn replaces any earlier report.
             if let tokens = payload["turn_tokens"] as? Int, tokens >= 0, let turnID { sessions[index].turnTokens[turnID] = tokens }
             if payload["turn_usage"] != nil, let turnID { sessions[index].turnUsage[turnID] = ModelTokens.decode(payload["turn_usage"]) }

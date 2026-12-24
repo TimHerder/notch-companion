@@ -152,7 +152,7 @@ extension RuntimeKind {
         case .opencode: return "Supports OpenCode 1.18.34–1.18.x and 2.0.30–2.0.x with your native profile, tools, questions, models and saved sessions."
         case .pi: return "Uses native RPC, models, context usage and extensions. The companion adds a native question tool for its UI; terminal-only extension interfaces still need Pi's terminal. Pi has no built-in tool approval gate."
         case .openclaw: return "Connects to your existing local Gateway and chosen agent. Native pairing may be required. Remote Gateways are not supported."
-        case .claude: return "Uses your unmodified Claude CLI, native sign-in, hooks and memory. Trust this working folder before starting its hooks."
+        case .claude: return "Uses your unmodified Claude CLI, native sign-in, hooks and memory. Trust this working folder before starting its hooks. Claude's computer use works only in an interactive claude session, not here."
         case .deepseek: return "Choose your existing ACP-enabled launch profile. Its plugin composition must match your usual setup; the companion never substitutes a minimal profile."
         case .antigravity: return AntigravityClient.protocolNote
         case .cursor: return "Uses your installed Cursor CLI over its native ACP server, with your sign-in, rules, MCP servers and saved chats. Sign in with cursor-agent login first. Trust this working folder before starting its project hooks and MCP servers. Dashboard team MCP servers are unavailable over ACP."

@@ -154,6 +154,30 @@ import XCTest
         XCTAssertNotNil(model.rewindPoint("u3", in: opencodeFork))
     }
 
+    func testClaudeOffersNoRewindToAnAnswerBeforeItsLastCompaction() throws {
+        model.sessions = [session()]
+        transport.onEvent?("session.info", ["session_id": "live-s", "context_reset": true, "context_compacted": false])
+        XCTAssertNotNil(model.rewindPoint("u3", in: model.sessions[0]), "compacting has only started")
+        transport.onEvent?("session.info", ["session_id": "live-s", "context_reset": true, "context_compacted": true])
+        XCTAssertNil(model.rewindPoint("u3", in: model.sessions[0]), "the CLI compacted during this turn")
+        let saved = try JSONDecoder().decode(CompanionSession.self, from: JSONEncoder().encode(model.sessions[0]))
+        XCTAssertEqual(saved.compactedTurnID, "u3")
+
+        var during = session()
+        during.compactedTurnID = "u2"
+        XCTAssertNil(model.rewindPoint("u2", in: during))
+        XCTAssertNotNil(model.rewindPoint("u3", in: during), "that turn's answer came after its compaction")
+        var between = session()
+        between.messages.insert(ChatMessage(role: "system", text: "", kind: ChatMessage.contextCompacted), at: 4)
+        XCTAssertNil(model.rewindPoint("u2", in: between))
+        XCTAssertNil(model.rewindPoint("u3", in: between), "the answer it would keep is from before Compact")
+        between.messages += [ChatMessage(id: "u4", role: "user", text: "Ship it.", turnID: "u4")]
+        XCTAssertNotNil(model.rewindPoint("u4", in: between))
+        var opencode = session(.opencode)
+        opencode.compactedTurnID = "u3"
+        XCTAssertNotNil(model.rewindPoint("u2", in: opencode))
+    }
+
     func testRewindWaitsForTheTreeQueueQuestionsGitAndTheFolder() {
         model.sessions = [session(.opencode), child()]
         XCTAssertNil(model.rewindBlocker(model.sessions[0], files: true))
@@ -340,6 +364,7 @@ import XCTest
         let data = try JSONEncoder().encode(session())
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         object.removeValue(forKey: "resumeAt")
+        object.removeValue(forKey: "compactedTurnID")
         let decoded = try JSONDecoder().decode(CompanionSession.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertNil(decoded.resumeAt)
         XCTAssertNil(decoded.messages[2].attachments)

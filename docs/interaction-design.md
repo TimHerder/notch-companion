@@ -1318,9 +1318,9 @@ folder whose sessions are all archived leaves the default list.
   `deny_reason`), the card adds a one-line **Reason (optional)** field above its
   buttons. Deny sends the trimmed reason inside that native reply, never as a
   chat message; Return in the field denies once it has text. An empty reason
-  sends exactly the plain deny. Other approvals (Codex, ACP, Hermes, OpenClaw,
-  Claude computer use) have no such channel and keep the card unchanged, and the
-  glance's quick Deny never carries a reason.
+  sends exactly the plain deny. Other approvals (Codex, ACP, Hermes, OpenClaw)
+  have no such channel and keep the card unchanged, and the glance's quick Deny
+  never carries a reason.
 - **Delivered files.** `MEDIA:/absolute/path` (also quoted, emphasized,
   home-relative or with spaces, resolved against disk) and Markdown images of
   local files leave the text and appear below it: images as off-main-thread
@@ -1786,8 +1786,9 @@ session** divider) offers **Edit from here** where its harness can rewind the
 conversation to before it ([runtime matrix](backend-runtime.md#edit-from-here)):
 a pencil beside Copy on hover (next to the bubble in Refined and Tahoe, in the
 log header in Instrument), the context menu and an accessibility action. It is
-hidden for relayed and agent messages, steers, delegated children and side chats, and
-where the harness has no native rewind; it is disabled, with the reason as
+hidden for relayed and agent messages, steers, delegated children and side chats,
+where the harness has no native rewind, and in Claude Code for messages whose
+preceding answer is from before the last compaction; it is disabled, with the reason as
 help, while the session, a child or an unconfirmed send is busy, a question or
 approval is open, a message (yours, a goal's or a scheduled one) is queued or a
 Git action runs. Rewinding past goal turns uncounts them and pauses the goal.

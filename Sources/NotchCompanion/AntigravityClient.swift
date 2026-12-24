@@ -4,7 +4,7 @@ import Foundation
 /// `agy acp` server on the native profile. Before a session opens, models come from
 /// `agy models`, whose IDs are the ones the ACP session `models` state uses.
 enum AntigravityClient {
-    static let protocolNote = "Uses your installed Antigravity CLI through its native ACP server, with your sign-in, settings, models and saved conversations. Sign in with agy first. Your native permission rules decide which tools ask for approval. Image input is unavailable."
+    static let protocolNote = "Uses your installed Antigravity CLI through its native ACP server, with your sign-in, settings, models and saved conversations. Sign in with agy first. Your native permission rules decide which tools ask for approval."
 
     /// `agy models` and the current `/model`; neither starts a turn or saves a conversation.
     @MainActor static func discoverModels(executable: URL, profileID: String, cwd: URL) async throws -> RuntimeModelCatalog {
