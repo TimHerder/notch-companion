@@ -882,10 +882,13 @@ position are remembered (`FullSessionWindow`).
 - Header, banners, transcript, tabs and composer share one centred column at
   most 820 points wide; Settings, Usage and Scheduled use 620.
 - Settings heads its groups in every design (Instrument words three
-  differently): Sessions, Composer, Work (delegation, resuming at resets,
-  other apps), Notch, General and Agents. An agent's row shows its
-  default model and provider on one line, stacked where the sidebar is narrow;
-  where that default comes from is its tooltip.
+  differently): Sessions, **Your agents** (the ones set up here), Composer, Work
+  (delegation, continuing after limits, other apps), Notch, General and **Add
+  another agent**; before any is set up, one **Agents** group lists them all. An
+  agent is one row that opens its [page](#an-agents-page): its logo, its name,
+  the model its new sessions start with when you chose one, and its state. Only a running
+  connection (done colour) and changes waiting for a reconnect (amber) carry a
+  dot.
 - **What a setting does.** Every setting that is not plain from its name has an
   explanation in everyday words. Resting the pointer on its row for about half a
   second shows it in a small bubble over the page, under the row (above it near
@@ -897,7 +900,7 @@ position are remembered (`FullSessionWindow`).
   252-point sidebar, with **Scheduled** above it and **Usage** between them
   when **Show usage** is on.
   Clicking the selected row, Back or a session change returns to the session.
-  Choosing a runtime from Settings opens its chooser or setup page; Back returns
+  Choosing a runtime from Settings opens its chooser or its page; Back returns
   to Settings. Opening the window from the notch's Settings footer opens
   Settings.
 - Empty Activity and Team say so instead of showing a blank pane.
@@ -1471,6 +1474,33 @@ it in both surfaces, including clicks in another window or app, and the click
 still reaches its target. Inside clicks act normally: choosing a runtime closes
 its picker; model search, selection and effort keep theirs open. Triggers
 toggle on click. Closing removes the click monitoring.
+
+## An agent's page
+
+Settings → an agent, **Set up** in the agent chooser and the offline banner open
+one page per agent, titled with its name and the same in all three designs:
+
+- **State.** A card with its logo, one line of state, one line on what to do and
+  one or two buttons: **Connected**, **Ready** (starts when you send a message),
+  **Reconnect to use your changes**, **Found on this Mac** (sign in with the agent itself,
+  then **Connect**), **Not installed** (**How to install** opens its own guide) or
+  **Could not connect** with the reason in amber.
+- **New sessions start with** (agents with a model chooser, once set up):
+  **Model**, a menu with the agent's own default first and each provider's models
+  in a submenu when there are several, and **Reasoning effort** when the model
+  offers efforts (**Automatic** leaves it to the agent). Opening the page reads the models,
+  which starts the agent's connection. The choice applies to new
+  sessions, scheduled ones and children delegated to this agent by another one, and to
+  drafts nothing was sent in that still had the earlier choice; each session can
+  still switch. It is kept per profile in the app's preferences and never written to the
+  agent's configuration. A model the agent no longer offers is named in amber and
+  new sessions use the agent's own default; an effort it dropped becomes
+  **Automatic**.
+- **Agent** (OpenClaw only): its configured agents.
+- **Installation and profile** is folded: the installation and profile folder
+  with **Choose…** and **Automatic**, the reason when nothing was found, the
+  agent's notes and its setup guide. It opens by itself when a location you chose
+  no longer works.
 
 ## Permission modes
 

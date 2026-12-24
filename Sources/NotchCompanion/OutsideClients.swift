@@ -267,6 +267,7 @@ extension AppModel {
             session.profileID = RuntimeRoute.defaultProfile(runtime, defaults: preferences)
             session.workspacePath = folder == defaultFolder ? nil : folder
             applyNativeWorkspace(to: &session)
+            session.modelOverride = initialModel(session.route)
             if runtime.requiresProjectTrust {
                 // Project trust stays the user's decision for that harness and folder.
                 guard trustsProject(runtime, path: session.workspacePath) else {

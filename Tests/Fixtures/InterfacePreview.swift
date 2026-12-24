@@ -563,6 +563,48 @@ import ImageIO
         try render(FullSessionView(model: model), size: full, name: "full-worked-live", output: output)
     }
 
+    /// An agent's page: ready with a chosen model and effort, unfolded, one provider, not
+    /// connected yet, failed and waiting to reconnect; and the agents in Settings.
+    @MainActor static func renderSetup(output: URL, temporary: URL, preferences: UserDefaults) throws {
+        let model = AppModel(storageURL: temporary.appendingPathComponent("setup.json"), playsSounds: false, client: PreviewTransport(), preferences: preferences)
+        defer { model.shutdown() }
+        model.reducedMotion = true
+        model.geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1920, height: 1080), topInset: 0, leftArea: nil, rightArea: nil)
+        model.notchPresentation = .expanded(model.geometry!)
+        model.expanded = true
+        let compact = model.geometry!.expandedFrame.size
+        func key(_ runtime: RuntimeKind) -> ModelCatalogKey { ModelCatalogKey(route: RuntimeRoute(runtime: runtime), cwd: model.workspacePath) }
+        model.modelCatalogs[key(.hermes)] = .hermes(["provider": "claude", "model": "claude-opus-5-6[1m]", "reasoning_efforts": ["low", "medium", "high"], "providers": [
+            ["slug": "claude", "name": "Claude Code (subscription)", "models": ["claude-opus-5-6[1m]", "claude-sonnet-5-6[1m]"]],
+            ["slug": "openai-codex", "name": "ChatGPT or Codex Subscription", "models": ["gpt-6.3-astra"]]]])
+        model.modelCatalogs[key(.codex)] = .codex(config: ["model": "gpt-6.3-astra"], rows: [["model": "gpt-6.3-astra", "displayName": "GPT-6.3 Astra",
+            "supportedReasoningEfforts": [["reasoningEffort": "medium"], ["reasoningEffort": "high"]], "defaultReasoningEffort": "medium"]])
+        model.setStartingModel(RuntimeModelChoice(model: "claude-sonnet-5-6[1m]", provider: "claude", reasoningEffort: "high"), for: key(.hermes).route)
+        func page(_ runtime: RuntimeKind, _ name: String, connected: Bool = false, message: String = RuntimeRouter.connectsOnDemand) throws {
+            (model.connection, model.connectionMessage) = (connected, message)
+            model.page = .runtimeSetup(runtime)
+            try render(UnifiedNotchView(model: model), size: compact, name: name, output: output)
+        }
+        try page(.hermes, "setup-ready")
+        try page(.codex, "setup-connected", connected: true, message: "Codex connected")
+        try page(.claude, "setup-found")
+        try page(.openclaw, "setup-missing")
+        try page(.claude, "setup-failed", message: "Claude Code is signed out. Run claude auth login in Terminal, then check again.")
+        try render(RuntimeSetupView(model: model, runtime: .hermes, showsDetails: true).padding(20)
+            .frame(width: 560, height: 640, alignment: .top)
+            .background(CompanionStyle.background).foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
+            size: NSSize(width: 560, height: 640), name: "setup-details", output: output)
+        (model.connection, model.connectionMessage) = (false, RuntimeRouter.connectsOnDemand)
+        for width: CGFloat in [560, 252] {
+            try render(SettingsContent(model: model, inNotch: true).padding(20)
+                .frame(width: width, height: 3200, alignment: .top)
+                .background(CompanionStyle.background).foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
+                size: NSSize(width: width, height: 3200), name: "settings-agents-\(Int(width))", output: output)
+        }
+        model.setStartingModel(RuntimeModelChoice(model: "claude-retired", provider: "claude"), for: key(.hermes).route)
+        try page(.hermes, "setup-model-gone")
+    }
+
     /// The permission chooser and a settings row's explanation, under the row and above one near the page's end.
     @MainActor static func renderControls(output: URL, temporary: URL, preferences: UserDefaults) throws {
         let model = AppModel(storageURL: temporary.appendingPathComponent("controls.json"), playsSounds: false, client: PreviewTransport(), preferences: preferences)
@@ -1335,6 +1377,10 @@ import ImageIO
             try renderWork(output: output, temporary: temporary, preferences: preferences)
             return
         }
+        if CommandLine.arguments.contains("--setup-only") {
+            try renderSetup(output: output, temporary: temporary, preferences: preferences)
+            return
+        }
         if CommandLine.arguments.contains("--controls-only") {
             try renderControls(output: output, temporary: temporary, preferences: preferences)
             return
@@ -2003,14 +2049,6 @@ import ImageIO
                 .background(CompanionStyle.background).foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
                 size: NSSize(width: width, height: 900), name: "settings-appearance-\(Int(width))", output: output)
         }
-        try render(VStack(alignment: .leading, spacing: 16) {
-            ForEach([RuntimeKind.hermes, .codex]) { runtime in
-                Text(runtime.title).padding(.leading, 12)
-                RuntimeDefaultModelView(model: model, runtime: runtime)
-            }
-        }.padding(18).frame(width: 252, height: 380, alignment: .top)
-            .background(CompanionStyle.background).foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
-            size: NSSize(width: 252, height: 380), name: "runtime-default-models", output: output)
         // Settings and Usage open in the full-session window's main pane.
         try render(FullSessionView(model: model, utility: .settings), size: full, name: "full-settings", output: output)
         model.showUsage = true

@@ -498,6 +498,8 @@ extension AppModel {
         } else if runtime == parent.runtime {
             choice = parent.modelOverride
             choice?.ultracode = nil // The user's Ultracode is for that conversation only; a child keeps its profile's own.
+        } else {
+            choice = initialModel(RuntimeRoute(runtime: runtime, profileID: RuntimeRoute.defaultProfile(runtime, defaults: preferences)))
         }
         let requested = try Delegation.requestedMode(arguments)
         let key = delegationCatalogKey(runtime, parent: parent)

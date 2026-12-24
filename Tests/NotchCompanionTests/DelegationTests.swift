@@ -156,6 +156,79 @@ import XCTest
         XCTAssertEqual(model.sessions.count, before)
     }
 
+    // MARK: The model new sessions start with
+
+    func testNewSessionsAndUntouchedDraftsStartWithTheAgentsChosenModel() async throws {
+        let (model, transport, url, defaults) = makeModel()
+        await model.connect()
+        let codex = RuntimeRoute(runtime: .codex, profileID: RuntimeRoute.defaultProfile(.codex, defaults: defaults))
+        let large = RuntimeModelChoice(model: "fixture-large", reasoningEffort: "high")
+        let other = RuntimeModelChoice(model: "fixture-default")
+        await model.newSession(showPanel: false, runtime: .codex)
+        let draft = try XCTUnwrap(model.currentID)
+        await model.newSession(showPanel: false, runtime: .codex)
+        let explicit = try XCTUnwrap(model.currentID)
+        model.update(explicit) { $0.modelOverride = other }
+        func choice(_ id: String) -> RuntimeModelChoice? { model.sessions.first { $0.id == id }?.modelOverride }
+
+        model.setStartingModel(large, for: codex)
+        XCTAssertEqual(choice(draft), large, "Nothing was sent in it yet")
+        XCTAssertEqual(choice(explicit), other, "Your own choice stays")
+        await model.newSession(showPanel: false, runtime: .codex)
+        let sent = try XCTUnwrap(model.currentID)
+        XCTAssertEqual(choice(sent), large)
+        model.draft = "Go"
+        await model.send()
+        let set = try XCTUnwrap(transport.calls.first { $0.0 == "session.model.set" }?.1)
+        XCTAssertEqual(set["model"] as? String, "fixture-large")
+        XCTAssertEqual(set["reasoning_effort"] as? String, "high")
+        // Another agent keeps its own, and switching a draft's agent switches its start.
+        await model.newSession(showPanel: false, runtime: .pi)
+        let pi = try XCTUnwrap(model.currentID)
+        XCTAssertNil(choice(pi))
+        model.setRuntime(.codex, for: pi)
+        XCTAssertEqual(choice(pi), large)
+
+        // It survives a restart, and clearing it leaves sessions that ran alone.
+        let (reopened, _, _, _) = makeModel(storage: url.deletingLastPathComponent().appendingPathComponent("other/sessions.json"), preferences: defaults)
+        XCTAssertEqual(reopened.startingModel(codex), large)
+        model.setStartingModel(nil, for: codex)
+        XCTAssertNil(choice(draft))
+        XCTAssertEqual(choice(sent), large)
+    }
+
+    func testAModelTheAgentNoLongerOffersIsNotGivenToNewSessions() async throws {
+        let (model, _, _, defaults) = makeModel()
+        await model.connect()
+        let route = RuntimeRoute(runtime: .codex, profileID: RuntimeRoute.defaultProfile(.codex, defaults: defaults))
+        let retired = RuntimeModelChoice(model: "retired")
+        model.setStartingModel(retired, for: route)
+        XCTAssertEqual(model.initialModel(route), retired, "Not known yet")
+        await model.loadModels(for: ModelCatalogKey(route: route, cwd: model.workspacePath))
+        XCTAssertNil(model.initialModel(route))
+        await model.newSession(showPanel: false, runtime: .codex)
+        XCTAssertNil(model.current?.modelOverride)
+        XCTAssertEqual(model.startingModel(route), retired, "The choice itself stays for you to change")
+        // Losing only the effort keeps the model.
+        model.setStartingModel(RuntimeModelChoice(model: "fixture-large", reasoningEffort: "retired"), for: route)
+        XCTAssertEqual(model.initialModel(route), RuntimeModelChoice(model: "fixture-large"))
+    }
+
+    func testAChildFollowsItsParentsModelOrItsOwnAgentsStart() async throws {
+        let (model, _, _, defaults) = makeModel()
+        let large = RuntimeModelChoice(model: "fixture-large")
+        for runtime in [RuntimeKind.codex, .pi] {
+            model.setStartingModel(large, for: RuntimeRoute(runtime: runtime, profileID: RuntimeRoute.defaultProfile(runtime, defaults: defaults)))
+        }
+        let (parentID, caller) = try await activeParent(model)
+        // The user returned this parent to Codex's own default.
+        model.update(parentID) { $0.modelOverride = nil }
+        let same = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Same agent"])
+        XCTAssertNil(try XCTUnwrap(child(model, task: same["taskId"])).modelOverride)
+        let other = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Other agent", "target": ["runtime": "pi"]])
+        XCTAssertEqual(try XCTUnwrap(child(model, task: other["taskId"])).modelOverride, large)
+    }
+
     func testStopDuringCatalogPreparationPreventsChildLaunch() async throws {
         for cascade in [true, false] {
             let (model, transport, _, _) = makeModel()
