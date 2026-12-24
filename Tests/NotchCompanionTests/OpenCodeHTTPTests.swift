@@ -163,7 +163,8 @@ final class OpenCodeHTTPTests: XCTestCase {
         let opened = try await client.request("session.create", params: ["cwd": fixture.home.path])
         let id = try XCTUnwrap(opened["session_id"] as? String)
         _ = try await client.request("prompt.submit", params: ["session_id": id, "text": "name-me", "turn_id": "title-turn"])
-        try await eventually { events.contains { $0.0 == "message.complete" } }
+        // The title is an event of its own and can follow the turn's end.
+        try await eventually { events.contains { $0.0 == "message.complete" } && events.contains { $0.0 == "session.title" } }
         XCTAssertEqual(events.filter { $0.0 == "session.title" }.map { $0.1["title"] as? String }, ["Named by OpenCode"],
                        "The dated placeholder is never a title")
         XCTAssertNil(OpenCodeClient.generatedTitle("Child session - 2026-01-01T00:00:00.000Z"))
