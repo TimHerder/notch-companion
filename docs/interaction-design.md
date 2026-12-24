@@ -1396,8 +1396,9 @@ and drops with the effort. A long name truncates within the row; it
 never collapses to a lone “…”.
 
 The model picker is a bounded overlay rising from the row with an inset **Search
-models…** field, refresh and Close. Search filters by name or ID without
-changing selection. Choosing a model with efforts keeps the picker open for
+models…** field, refresh and Close. Search filters by name, ID or provider
+without changing selection. A catalog with several providers lists each one's
+models under its name, and the list opens at the model in use. Choosing a model with efforts keeps the picker open for
 **Reasoning effort**; the section is omitted when unsupported. Below the effort
 chips, a model that offers Ultracode adds a lavender **Ultracode** row with a
 switch; it keeps its state across efforts and models that offer it, and **Use

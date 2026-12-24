@@ -19,19 +19,21 @@ spec.loader.exec_module(frontend)
 
 
 class SharedFrontendTests(unittest.TestCase):
-    def test_reasoning_catalog_uses_installed_vocabulary_without_changing_native_payload(self):
+    def test_model_catalog_adds_efforts_and_drops_providers_that_cannot_run_here(self):
         inventory = ModuleType("hermes_cli.inventory")
         constants = ModuleType("hermes_constants")
         constants.VALID_REASONING_EFFORTS = ("low", "high", "future")
-        native = {"model": "test", "providers": []}
+        native = {"model": "test", "providers": [{"slug": "openrouter"}, {"slug": "copilot"}, {"slug": "office", "is_user_defined": True}]}
         inventory.build_model_options_payload = Mock(return_value=native)
         cli = ModuleType("hermes_cli")
         cli.inventory = inventory
         with patch.dict(sys.modules, {"hermes_cli": cli, "hermes_cli.inventory": inventory, "hermes_constants": constants}):
-            frontend.install_reasoning_catalog()
+            frontend.install_model_catalog(lambda provider: provider == "openrouter")
             result = inventory.build_model_options_payload(explicit_only=True)
         self.assertEqual(result["reasoning_efforts"], ["none", "low", "high", "future"])
+        self.assertEqual([row["slug"] for row in result["providers"]], ["openrouter", "office"])
         self.assertNotIn("reasoning_efforts", native)
+        self.assertEqual(len(native["providers"]), 3)
 
     def test_surface_hint_describes_companion_sessions_without_replacing_existing_hints(self):
         builder = ModuleType("agent.prompt_builder")

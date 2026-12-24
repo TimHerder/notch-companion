@@ -470,18 +470,24 @@ shell-only exports, so credentials belong in Hermes's own setup/.env. Static
 credential pools keep native selection and process-local cooldowns but never
 persist changes or admit OAuth grants. Codex access tokens are read from native
 stores, reread after owner renewal and never refreshed here. Supported: native
-API-key providers, named custom endpoints, keyless/local endpoints and read-only
-Hermes Codex OAuth. Declined until a reviewed adapter exists: other OAuth,
-Copilot token exchange, cloud SDK credential chains (Bedrock, Vertex, Entra),
-external-process providers and Codex subprocess transport. That includes
-Hermes's Claude subscription plugin
-(`claude-subscription-directsdk-experimental`): its loopback relay runs inside
-the Hermes process and forwards Claude Code's `Authorization` header itself, so
-this frontend would hold that login's token. It also runs `claude update`, and
-the sandbox denies the login file its Claude Code may need to rewrite. The refusal
-names the provider. Hermes 0.23
+API-key providers, named custom endpoints, keyless/local endpoints, read-only
+Hermes Codex OAuth and Hermes's official Claude subscription plugin. Declined
+until a reviewed adapter exists: other OAuth, Copilot token exchange, cloud SDK
+credential chains (Bedrock, Vertex, Entra), other external-process providers and
+Codex subprocess transport. The refusal names the provider.
+
+The Claude plugin (`claude-subscription-directsdk-experimental`) runs the user's
+own Claude Code for each request. Claude Code stays the owner of its login: it
+reads, renews and saves it, and the sandbox lets only a program signed as
+`com.anthropic.claude-code` write `~/.claude/.credentials.json` and
+`~/.claude.json`. The guard starts nothing unless `codesign` verifies Anthropic's
+signature on the program Hermes would launch, sets `DISABLE_AUTOUPDATER` so the
+plugin never runs `claude update`, and keeps logins the user named in Hermes's
+credential pool (never one with a refresh grant). As in Hermes itself, the
+plugin's loopback relay passes each request's `Authorization` header through the
+Hermes process; the companion neither reads nor stores it. Hermes 0.23
 builds move Copilot and similar logins into provider plugins. A plugin that
-fills Hermes's credential or refresh hooks, or any added plugin that isn't
+fills Hermes's credential or refresh hooks, or any other added plugin that isn't
 API-key based, is registered as an inert entry without its callbacks; this also
 covers plugins loaded or updated later. Other API-key plugins work as installed.
 Plugin OAuth token requests and Nous guest logins are refused at their origin.
@@ -682,8 +688,12 @@ their native effort.
 - **Hermes:** `model.options`, with the launcher adding the installed
   `VALID_REASONING_EFFORTS` and honoring per-model reasoning capabilities;
   `persistent` is offered only on a model flagged `persistent_reasoning`.
-  Choices are restricted to the configured provider, which is pinned explicitly
-  (bare names can auto-route to an unauthenticated aggregator). Before
+  It lists every provider the user set up in Hermes that the authentication guard
+  can run, the configured one first; the launcher leaves the others out. The
+  chosen provider is always pinned explicitly
+  (bare names can auto-route to an unauthenticated aggregator). Hermes answers
+  from saved lists and completes them behind, so opening the picker reads again;
+  Refresh makes it ask each provider. Before
   switching, poll `session.activate` with `omit_messages` until `info` is not
   lazy (30-second bound) so the deferred default build cannot overwrite the
   choice. Apply with session-scoped `config.set` (`model`, then `reasoning`),

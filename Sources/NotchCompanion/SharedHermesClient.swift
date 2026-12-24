@@ -105,10 +105,17 @@ final class SharedHermesClient: RuntimeTransport {
         let protectedFiles = profiles.flatMap { profile in
             ["config.yaml", ".env", "auth.json", ".anthropic_oauth.json", "SOUL.md", "gateway.pid", "gateway.lock", "active_profile"]
                 .map { profile.appendingPathComponent($0) }
-        } + [".claude/.credentials.json", ".claude.json", ".qwen/oauth_creds.json"].map { userHome.appendingPathComponent($0) }
+        } + [userHome.appendingPathComponent(".qwen/oauth_creds.json")]
         for path in protectedFiles {
             for resolved in Set([path.path, canonicalPath(path.path)]).sorted() {
                 rules += "(deny file-write* (literal \(quote(resolved))))"
+            }
+        }
+        // Hermes's Claude subscription provider runs the user's Claude Code, which renews its own login.
+        // Refusing it that save would sign the user out, so only that signed program may write these files.
+        for path in [".claude/.credentials.json", ".claude.json"].map({ userHome.appendingPathComponent($0) }) {
+            for resolved in Set([path.path, canonicalPath(path.path)]).sorted() {
+                rules += "(deny file-write* (require-all (literal \(quote(resolved)))(require-not (signing-identifier \"com.anthropic.claude-code\"))))"
             }
         }
         return rules
@@ -276,7 +283,8 @@ final class SharedHermesClient: RuntimeTransport {
             return ["rewound": true]
         }
         if method == "runtime.models" {
-            let result = try await request("model.options", params: ["explicit_only": true])
+            // A plain read answers from Hermes's saved lists; Refresh asks each provider again.
+            let result = try await request("model.options", params: ["explicit_only": true, "refresh": params["refresh"] as? Bool ?? false])
             return ["catalog": RuntimeModelCatalog.hermes(result)]
         }
         if method == "session.model.set" {
@@ -434,9 +442,8 @@ final class SharedHermesClient: RuntimeTransport {
         // Use the configured catalog, not a live session's accidentally rerouted
         // provider, so affected conversations can switch back without losing history.
         let catalog = RuntimeModelCatalog.hermes(try await request("model.options", ["explicit_only": true]))
-        guard choice.provider == catalog.defaultModel?.provider,
-              catalog.contains(choice) else {
-            throw AppError("That model is no longer available from your configured Hermes provider. Refresh the model picker and choose again.")
+        guard catalog.contains(choice) else {
+            throw AppError("That model is no longer available from your Hermes providers. Refresh the model picker and choose again.")
         }
         // Explicit --provider skips Hermes's native deferred-build wait. Observe
         // the supported live-session payload before switching so that build cannot

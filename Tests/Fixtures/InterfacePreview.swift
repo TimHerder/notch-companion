@@ -1551,6 +1551,18 @@ import ImageIO
             .frame(width: 560, height: 400, alignment: .bottomTrailing).background(CompanionStyle.background)
             .foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
             size: NSSize(width: 560, height: 400), name: "model-chooser-ultracode", output: output)
+        // Hermes with several signed-in providers.
+        model.modelCatalogs[catalogKey] = .hermes(["provider": "claude", "model": "claude-opus-5-6[1m]", "reasoning_efforts": ["low", "medium", "high", "max"], "providers": [
+            ["slug": "openrouter", "name": "OpenRouter", "models": ["anthropic/claude-opus-5.6", "google/gemini-3.5-pro", "moonshotai/kimi-k3"]],
+            ["slug": "openai-codex", "name": "ChatGPT or Codex Subscription", "models": ["gpt-6.3-astra", "gpt-6.2-sol"]],
+            ["slug": "claude", "name": "Claude Code (subscription)", "models": ["claude-sonnet-5-6[1m]", "claude-opus-5-6[1m]", "claude-haiku-5-5[1m]"]]]])
+        model.sessions[0].modelOverride = RuntimeModelChoice(model: "claude-opus-5-6[1m]", provider: "claude", reasoningEffort: "high")
+        for (name, query) in [("providers", ""), ("providers-filtered", "opus")] {
+            try render(ModelControlsView(model: model, choosingModel: true, search: query).padding(20)
+                .frame(width: 560, height: 430, alignment: .bottomTrailing).background(CompanionStyle.background)
+                .foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
+                size: NSSize(width: 560, height: 430), name: "model-chooser-\(name)", output: output)
+        }
         model.modelCatalogs[catalogKey] = catalog
         model.sessions[0].modelOverride = nil
         model.sessions[0].state = .working

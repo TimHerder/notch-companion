@@ -6,6 +6,7 @@ launches, and checks that its config, .env and auth.json stayed byte-identical.
 No real user store, installed .env, or account-backed model call is used.
 """
 import base64
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -138,6 +139,52 @@ try:
                 assert "cannot refresh" in str(error)
             else:
                 raise AssertionError("Plugin OAuth refresh escaped the guard")
+        print(json.dumps({"ok": True}))
+    elif case.get("operation") == "claude_plugin":
+        try:
+            import providers
+            from providers.base import ProviderProfile
+            ProviderProfile.resolve_api_key_secret
+        except (ImportError, AttributeError):
+            print(json.dumps({"skip": True}))
+            raise SystemExit
+        import hermes_shared_auth as guard
+        command = home / "claude"
+        command.write_text("#!/bin/sh\n")
+        command.chmod(0o755)
+        def register(name):
+            providers.register_provider(ProviderProfile(name=name, auth_type="external_process", api_mode="chat_completions",
+                                                        base_url="process://" + name, process_command=str(command)))
+        register(guard.CLAUDE_CODE)
+        register("another-agent-cli")
+        checked = []
+        def signed(value):
+            def check(path):
+                checked.append(path)
+                return value
+            guard._is_claude_code = check
+        signed(True)
+        runtime = resolve(requested=guard.CLAUDE_CODE)
+        assert runtime["provider"] == guard.CLAUDE_CODE and runtime["command"] == str(command), "Wrong launch"
+        assert checked and set(checked) == {os.path.realpath(command)}, "The program that starts was not checked"
+        assert os.environ["DISABLE_AUTOUPDATER"] == "1"
+        # A login the user named in Hermes is the one that runs.
+        assert runtime["api_key"] == auth.resolve_external_process_provider_credentials(guard.CLAUDE_CODE)["api_key"] == "claude-config-dir:/offline/work"
+        assert [resolve.runs(name) for name in (guard.CLAUDE_CODE, "openrouter", "openai-codex", "another-agent-cli", "copilot", "nous", "missing")] \
+            == [True, True, True, False, False, False, False]
+        signed(False)
+        assert not resolve.runs(guard.CLAUDE_CODE)
+        for name, text in ((guard.CLAUDE_CODE, "could not verify the Claude Code"), ("another-agent-cli", "not supported")):
+            for callback in (lambda: resolve(requested=name), lambda: auth.resolve_external_process_provider_credentials(name)):
+                try:
+                    callback()
+                except auth.AuthError as error:
+                    assert text in error.notch_message, error.notch_message
+                else:
+                    raise AssertionError("An unverified program would have started: " + name)
+        # A refresh grant never enters.
+        rows = [entry.access_token for entry in credential_pool.load_pool(guard.CLAUDE_CODE).entries()]
+        assert rows == ["claude-config-dir:/offline/work"], len(rows)
         print(json.dumps({"ok": True}))
     elif case.get("operation") == "pool_rotation":
         pool = credential_pool.load_pool("deepseek")
@@ -316,6 +363,22 @@ class SharedAuthTests(unittest.TestCase):
         if result.get("skip"):
             self.skipTest("This Hermes has no provider credential hooks")
         self.assertTrue(result["ok"])
+
+    def test_claude_subscription_plugin_runs_only_the_signed_claude_code(self):
+        rows = [{"id": "work", "auth_type": "oauth", "source": "manual", "access_token": "claude-config-dir:/offline/work"},
+                {"id": "grant", "auth_type": "oauth", "access_token": "access", "refresh_token": "grant"}]
+        result = self.run_case({"provider": "openrouter"}, operation="claude_plugin", env="OPENROUTER_API_KEY=sk-or-v1-offline-fixture\n",
+            auth={"credential_pool": {"claude-subscription-directsdk-experimental": rows}})
+        if result.get("skip"):
+            self.skipTest("This Hermes has no provider plugins")
+        self.assertTrue(result["ok"])
+
+    def test_only_anthropics_signature_counts_as_claude_code(self):
+        spec = importlib.util.spec_from_file_location("shared_auth", RESOURCES / "hermes_shared_auth.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        self.assertFalse(guard._is_claude_code("/bin/cp"))
+        self.assertFalse(guard._is_claude_code("/missing/claude"))
 
     def test_api_key_pool_rotates_after_401_without_writing_owner_store(self):
         rows = [{"id": name, "auth_type": "api_key", "source": "manual", "access_token": "offline-key-" + name} for name in ("first", "second")]

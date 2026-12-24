@@ -110,11 +110,19 @@ private development hasn't been re-run against this source snapshot. Known limit
   model prompt. With a second gateway running on the same profile, chats stayed in
   the protected frontend: create, resume, model and effort, prompt, approval,
   question, steer, interrupt, undo, compress, delegation tools and the platform
-  hint. The same launcher also ran a turn on the 0.23.4 source. The Claude
-  subscription plugin stays refused, by name, with its real code. Refusing an
-  unknown relay is covered by fakes only. Not yet checked: a live prompt, the
-  user's own profile, and the app window itself. `persistent` effort was seen
-  refused on an unflagged model; no flagged model was tried.
+  hint. The same launcher also ran a turn on the 0.23.4 source. Refusing an
+  unknown relay is covered by fakes only. Not yet checked: the app window itself.
+  `persistent` effort was seen refused on an unflagged model; no flagged model
+  was tried.
+- Hermes's Claude subscription plugin 0.5.10 (2026-12-24, Hermes 1.0.8, Claude
+  Code 2.1.358): one short live prompt on Haiku answered through the protected
+  frontend in a throwaway Hermes home, with the Mac's own Claude Code login,
+  which stayed signed in. The user's own profile connected and listed its three
+  usable providers with its protected files unchanged, without a prompt.
+  Switching between the plugin and OpenRouter in one session was checked offline.
+  Not yet checked: a turn during which Claude Code renews its login (the write
+  rule is covered by a fixture program with the same signing identifier), tool
+  calls, and several pooled logins.
 - OpenClaw: delegation hosting through a role-`node` Gateway connection is
   covered by a fake-Gateway fixture only (OpenClaw isn't installed). Node
   pairing, command approval and the agent's `sessionKey` form are unverified.

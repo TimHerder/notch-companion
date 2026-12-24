@@ -8,9 +8,12 @@ Nothing here is used by the legacy private-home bridge.
 from __future__ import annotations
 
 import base64
+import functools
 import importlib.util
 import json
 import math
+import os
+import subprocess
 import sys
 import time
 
@@ -44,6 +47,21 @@ def _replace_aliases(original, replacement):
                 setattr(module, key, replacement)
 
 
+CLAUDE_CODE = "claude-subscription-directsdk-experimental"  # Hermes's official Claude subscription plugin
+UNVERIFIED_CLAUDE = "The companion could not verify the Claude Code that Hermes would start, so it was not started. Reinstall Claude Code from claude.ai/install, then reconnect."
+
+
+@functools.lru_cache(maxsize=None)
+def _is_claude_code(executable):
+    """Whether this is Anthropic's signed Claude Code: the only program the sandbox lets save that login."""
+    requirement = '=anchor apple generic and identifier "com.anthropic.claude-code" and certificate leaf[subject.OU] = "Q6L2SF6YDW"'
+    try:
+        return subprocess.run(["/usr/bin/codesign", "--verify", "-R", requirement, executable],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 DECLINED = "notch_declined"
 # Profile hooks that resolve, exchange, seed or refresh a credential.
 CREDENTIAL_HOOKS = ("resolve_api_key_secret", "prepare_pool_entry", "seed_pool_credentials", "refresh_runtime_credentials")
@@ -73,7 +91,9 @@ def _guard_provider_plugins():
         # Read from the instance: callbacks may be assigned there, not only overridden.
         return (any(getattr(getattr(profile, name), "__func__", None) is not native[name] for name in CREDENTIAL_HOOKS)
                 or profile.refresh_credential is not None
-                or (not bundled and profile.auth_type != "api_key"))
+                or (not bundled and profile.auth_type != "api_key"
+                    # Reviewed: it runs the user's own Claude Code, which keeps and renews its login itself.
+                    and not (profile.name == CLAUDE_CODE and profile.auth_type == "external_process")))
 
     native_register = providers.register_provider
 
@@ -106,6 +126,7 @@ def install_authentication_guard():
     called. Only existing static rows enter this process; OAuth rows never do.
     """
     declined = _guard_provider_plugins()  # before these imports discover plugins
+    os.environ.setdefault("DISABLE_AUTOUPDATER", "1")  # or the Claude plugin would run `claude update` itself
     from hermes_cli import auth, auth_codex, runtime_provider
     from agent import credential_pool, anthropic_credentials
 
@@ -128,7 +149,12 @@ def install_authentication_guard():
     def load_static_pool(provider):
         entries = []
         for row in auth.read_credential_pool(provider):
-            if not isinstance(row, dict) or row.get("refresh_token") or row.get("auth_type", "api_key") != "api_key":
+            if not isinstance(row, dict) or row.get("refresh_token"):
+                continue
+            if provider == CLAUDE_CODE:  # a named Claude login; dropping it would run on another account
+                entries.append(credential_pool.PooledCredential.from_dict(provider, row))
+                continue
+            if row.get("auth_type", "api_key") != "api_key":
                 continue
             entry = credential_pool.PooledCredential.from_dict(provider, row)
             # Native normalization recognizes OAuth tokens mislabeled as keys.
@@ -142,7 +168,7 @@ def install_authentication_guard():
     native_pool_refresh = credential_pool.CredentialPool._refresh_entry
 
     def refresh_static_entry(pool, entry, **kwargs):
-        if entry.auth_type == credential_pool.AUTH_TYPE_OAUTH or entry.refresh_token:
+        if entry.refresh_token or (entry.auth_type == credential_pool.AUTH_TYPE_OAUTH and pool.provider != CLAUDE_CODE):
             fail(NO_REFRESH)
         return native_pool_refresh(pool, entry, **kwargs)
 
@@ -226,6 +252,13 @@ def install_authentication_guard():
                 error.notch_message = UNSUPPORTED
             raise
         config = auth.PROVIDER_REGISTRY.get(provider)
+        if provider == CLAUDE_CODE and not declined(provider):
+            from hermes_cli.auth_external_process import external_process_command_and_path
+            from providers import get_provider_profile
+            command = external_process_command_and_path(get_provider_profile(provider))[1]
+            if command and not _is_claude_code(os.path.realpath(command)):
+                fail(UNVERIFIED_CLAUDE)
+            return provider  # without a command Hermes names the install step itself
         if provider not in ("openai-codex", "openrouter", "custom") and (
             not config or config.auth_type != "api_key" or config.id == "copilot" or declined(config.id)
         ):
@@ -238,9 +271,16 @@ def install_authentication_guard():
     from hermes_cli import runtime_provider_backends
     for module, name in ((runtime_provider, "_resolve_vertex_runtime"),
                          (runtime_provider_backends, "_azure_entra_credentials"),
-                         (runtime_provider_backends, "_resolve_bedrock_runtime"),
-                         (runtime_provider_backends, "_resolve_external_process_runtime")):
+                         (runtime_provider_backends, "_resolve_bedrock_runtime")):
         _replace_aliases(getattr(module, name), unsupported)
+
+    def only_claude_code(native):
+        def resolve(provider, *args, **kwargs):
+            return native(resolve_provider(provider) if provider == CLAUDE_CODE else fail(), *args, **kwargs)
+        return resolve
+
+    for native in (runtime_provider_backends._resolve_external_process_runtime, auth.resolve_external_process_provider_credentials):
+        _replace_aliases(native, only_claude_code(native))
 
     # Auxiliary models (title, compression, vision, MoA) sometimes construct
     # clients directly. Guard their credential origins too, before any helper
@@ -265,7 +305,6 @@ def install_authentication_guard():
                 _replace_aliases(getattr(module, name), replacement)
     finally:
         lazy_deps.ensure = native_ensure
-    _replace_aliases(auth.resolve_external_process_provider_credentials, unsupported)
 
     native_resolve = runtime_provider.resolve_runtime_provider
 
@@ -282,6 +321,15 @@ def install_authentication_guard():
         return result
 
     _replace_aliases(native_resolve, resolve_runtime)
+
+    def runs(provider):
+        """Whether this policy lets a provider run; the picker leaves the others out."""
+        try:
+            return bool(resolve_provider(provider))
+        except auth.AuthError:
+            return False
+
+    resolve_runtime.runs = runs
     return resolve_runtime
 
 

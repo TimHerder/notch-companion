@@ -43,10 +43,20 @@ import XCTest
 
     func testCatalogDefaultsProviderScopingAndSessionFlagInjection() {
         let hermes = RuntimeModelCatalog.hermes(["model": "preferred", "provider": "custom:local", "providers": [
-            ["slug": "local", "aliases": ["custom:local"], "models": ["preferred", "small", "small", "bad --global"]],
-            ["slug": "another-oauth-provider", "models": ["unrelated"]]
+            ["slug": "claude", "name": "Claude Code (subscription)", "models": ["claude-opus-5-6[1m]", "small"]],
+            ["slug": "local", "aliases": ["custom:local"], "models": ["preferred", "small", "small", "bad --global"]]
         ]])
-        XCTAssertEqual(hermes.models.map(\.choice.model), ["preferred", "small"])
+        // Every provider the frontend lists, the configured one first; the same name under two providers stays two models.
+        XCTAssertEqual(hermes.models.map(\.choice.model), ["preferred", "small", "claude-opus-5-6[1m]", "small"])
+        XCTAssertEqual(hermes.models.map(\.choice.provider), ["custom:local", "custom:local", "claude", "claude"])
+        XCTAssertEqual(hermes.models.map(\.providerTitle), ["custom:local", "custom:local", "Claude Code (subscription)", "Claude Code (subscription)"])
+        XCTAssertEqual(hermes.matchingModels("subscription").map(\.choice.model), ["claude-opus-5-6[1m]", "small"])
+        XCTAssertTrue(hermes.listsSeveralProviders)
+        XCTAssertEqual(RuntimeModelCatalog.sections(hermes.models).map(\.title), ["custom:local", "Claude Code (subscription)"])
+        // Harnesses that sort by name mix their providers; each still gets one section.
+        let mixed = [("a", "one"), ("b", "two"), ("c", "one")].map { RuntimeModelOption(choice: .init(model: $0.0, provider: $0.1), title: $0.0) }
+        XCTAssertEqual(RuntimeModelCatalog.sections(mixed).map { $0.options.map(\.title) }, [["a", "c"], ["b"]])
+        XCTAssertEqual(hermes.models[2].choice.hermesSessionValue, "claude-opus-5-6[1m] --provider claude --session")
         XCTAssertEqual(hermes.defaultModel?.provider, "custom:local")
         XCTAssertEqual(hermes.defaultModel?.hermesSessionValue, "preferred --provider custom:local --session")
         XCTAssertNil(RuntimeModelChoice(model: "unscoped").hermesSessionValue)
@@ -182,6 +192,28 @@ import XCTest
             }
         }
         XCTAssertEqual(calls, ["model.options", "session.activate", "session.activate", "config.set", "session.activate"])
+    }
+
+    func testHermesSwitchesToAnotherListedProviderButNotToAnUnlistedOne() async throws {
+        for (provider, listed) in [("openrouter", true), ("nous", false)] {
+            let choice = RuntimeModelChoice(model: "vendor/model", provider: provider)
+            var switched = false
+            do {
+                _ = try await SharedHermesClient.setSessionModel(choice, sessionID: "owned", confirmed: false) { method, params in
+                    switch method {
+                    case "model.options": return ["model": "default", "provider": "claude", "providers": [
+                        ["slug": "claude", "models": ["default"]], ["slug": "openrouter", "models": ["vendor/model"]]]]
+                    case "config.set":
+                        XCTAssertEqual(params["value"] as? String, "vendor/model --provider openrouter --session")
+                        switched = true
+                        return [:]
+                    default: return ["info": ["model": switched ? "vendor/model" : "default", "provider": switched ? "openrouter" : "claude"]]
+                    }
+                }
+                XCTAssertTrue(listed)
+            } catch { XCTAssertFalse(listed, "\(error)") }
+            XCTAssertEqual(switched, listed)
+        }
     }
 
     func testHermesModelConfirmationBusyAndMismatchedRouteCannotSubmit() async throws {
