@@ -31,13 +31,11 @@ final class SessionManagementTests: XCTestCase {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("notch-quit-\(UUID().uuidString)/sessions.json")
         let model = AppModel(storageURL: file, playsSounds: false, client: ManagementTransport())
         defer { model.shutdown(); try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let delegate = CompanionAppDelegate()
-        delegate.model = model
         var asked = 0
         model.activeOperationDecision = { _ in asked += 1; return .cancel }
-        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow)
+        XCTAssertEqual(model.terminationReply(), .terminateNow)
         model.sessions[0].state = .working
-        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateCancel)
+        XCTAssertEqual(model.terminationReply(), .terminateCancel)
         for _ in 0..<100 where asked == 0 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(asked, 1)
     }

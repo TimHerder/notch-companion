@@ -806,6 +806,12 @@ final class AppModel: ObservableObject {
     }
 
     func requestQuit() async { await requestOperation(.quit) }
+    /// An idle app quits at once: answering "cancel" first, as active work must, can call off a logout or restart.
+    func terminationReply() -> NSApplication.TerminateReply {
+        guard hasActiveWork else { return .terminateNow }
+        Task { await requestQuit() }
+        return .terminateCancel
+    }
 
     func cancelDeferredOperation() {
         deferredOperationTask?.cancel()
