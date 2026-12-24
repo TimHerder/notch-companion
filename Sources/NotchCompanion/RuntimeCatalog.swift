@@ -42,12 +42,13 @@ struct RuntimeCapabilities: Codable, Equatable {
 /// How much an agent may do without asking, chosen per session. No choice
 /// (Inherit) keeps the native profile's own approvals and sandbox.
 enum PermissionMode: String, Codable, CaseIterable, Identifiable {
-    case ask, autoEdit, plan, fullAccess
+    case ask, autoEdit, auto, plan, fullAccess
     var id: Self { self }
     var title: String {
         switch self {
         case .ask: return "Ask"
         case .autoEdit: return "Auto-edit"
+        case .auto: return "Auto"
         case .plan: return "Plan"
         case .fullAccess: return "Full access"
         }
@@ -56,6 +57,8 @@ enum PermissionMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .ask: return "Asks before editing files or running commands"
         case .autoEdit: return "Edits files without asking; asks for the rest"
+        // From Claude Code's documentation, short enough that no design cuts off what it blocks.
+        case .auto: return "Claude checks actions, blocks risky ones"
         case .plan: return "Plans first and makes no changes"
         case .fullAccess: return "Runs anything without asking"
         }
@@ -64,6 +67,7 @@ enum PermissionMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .ask: return "hand.raised"
         case .autoEdit: return "pencil"
+        case .auto: return "checkmark.shield"
         case .plan: return "list.bullet.clipboard"
         case .fullAccess: return "exclamationmark.shield"
         }
@@ -121,7 +125,7 @@ extension RuntimeKind {
                          modelSelection: true, contextUsage: true, delegation: true)
         case .codex:
             return .init(resume: true, attachments: true, images: true, approvals: true, questions: true,
-                         modelSelection: true, contextUsage: true, delegation: true, permissionModes: PermissionMode.allCases.map(\.rawValue), rateLimits: true)
+                         modelSelection: true, contextUsage: true, delegation: true, permissionModes: PermissionMode.allCases.filter { $0 != .auto }.map(\.rawValue), rateLimits: true)
         case .opencode:
             return .init(resume: true, attachments: true, images: true, approvals: true, questions: true,
                          modelSelection: true, contextUsage: true, delegation: true)
@@ -182,8 +186,8 @@ extension RuntimeKind {
 extension CompanionSession {
     var capabilities: RuntimeCapabilities {
         var value = runtimeInfo?.capabilities ?? runtime.capabilities
-        // Capabilities saved before permission modes existed still get the static mapping.
-        if value.permissionModes == nil { value.permissionModes = runtime.capabilities.permissionModes }
+        // Capabilities saved before permission modes existed still get the static mapping, and Claude's always do: an older build saved fewer.
+        if value.permissionModes == nil || runtime == .claude { value.permissionModes = runtime.capabilities.permissionModes }
         return value
     }
 }

@@ -12,13 +12,13 @@ extension RuntimeKind {
 }
 
 extension PermissionMode {
-    /// T3 Code's ranking: Ask < Auto-edit < Full access, and Plan only narrows.
+    /// T3 Code's ranking, with Claude Code's Auto between: Ask < Auto-edit < Auto < Full access, and Plan only narrows.
     var delegationRank: Int {
-        switch self { case .plan: return 0; case .ask: return 1; case .autoEdit: return 2; case .fullAccess: return 3 }
+        switch self { case .plan: return 0; case .ask: return 1; case .autoEdit: return 2; case .auto: return 3; case .fullAccess: return 4 }
     }
     /// T3 Code's `runtimeMode` name; Plan is its `interactionMode` instead.
     var runtimeModeName: String? {
-        switch self { case .ask: return "approval-required"; case .autoEdit: return "auto-accept-edits"; case .fullAccess: return "full-access"; case .plan: return nil }
+        switch self { case .ask: return "approval-required"; case .autoEdit: return "auto-accept-edits"; case .auto: return "auto"; case .fullAccess: return "full-access"; case .plan: return nil }
     }
 }
 
@@ -81,8 +81,9 @@ enum Delegation {
         case "inherit": return nil
         case "approval-required": return .ask
         case "auto-accept-edits": return .autoEdit
+        case "auto": return .auto
         case "full-access": return .fullAccess
-        default: throw DelegationFailure("invalid_request", "runtimeMode must be inherit, approval-required, auto-accept-edits or full-access.")
+        default: throw DelegationFailure("invalid_request", "runtimeMode must be inherit, approval-required, auto-accept-edits, auto or full-access.")
         }
     }
 
@@ -185,7 +186,7 @@ enum Delegation {
             "model": ["type": "string", "description": "A model id from orchestrator_capabilities. Default: the harness's configured model, or yours on the same harness."],
             "options": ["type": "object", "properties": ["effort": ["type": "string"]], "description": "Options from orchestrator_capabilities, such as {effort:'high'}."]],
             "additionalProperties": false]
-        let runtimeMode: [String: Any] = ["type": "string", "enum": ["inherit", "approval-required", "auto-accept-edits", "full-access"], "description": "Omit unless the user asks for a supervised session. Above yours is rejected."]
+        let runtimeMode: [String: Any] = ["type": "string", "enum": ["inherit", "approval-required", "auto-accept-edits", "auto", "full-access"], "description": "Omit unless the user asks for a supervised session. Above yours is rejected."]
         let interactionMode: [String: Any] = ["type": "string", "enum": ["inherit", "default", "plan"]]
         func tool(_ name: String, _ description: String, _ properties: [String: Any], required: [String] = [], readOnly: Bool) -> [String: Any] {
             ["name": name, "description": description,
@@ -393,7 +394,7 @@ extension AppModel {
         let rows: [[String: Any]] = runtimes.map { runtime in
             let catalog = modelCatalogs[delegationCatalogKey(runtime, parent: parent)]
             let models = catalog?.matchingModels(query) ?? []
-            let modes = runtime.capabilities.supportedPermissionModes
+            let modes = permissionModes(runtime.capabilities, model: nil, in: catalog)
             var constraints: [String] = []
             if !trustsProject(runtime, path: parent.workspacePath) {
                 constraints.append("The user must trust this project for \(runtime.title) in Notch Companion first.")
@@ -494,8 +495,12 @@ extension AppModel {
             choice = parent.modelOverride
             choice?.ultracode = nil // The user's Ultracode is for that conversation only; a child keeps its profile's own.
         }
-        let permission = try Delegation.childMode(parent: parent.permissionMode, requested: Delegation.requestedMode(arguments),
-                                                  supported: runtime.capabilities.supportedPermissionModes)
+        let requested = try Delegation.requestedMode(arguments)
+        let key = delegationCatalogKey(runtime, parent: parent)
+        // Without its model catalog a child of an Auto session would only step down to Auto-edit.
+        if [parent.permissionMode, requested].contains(.auto), modelCatalogs[key] == nil { await loadModels(for: key) }
+        let permission = try Delegation.childMode(parent: parent.permissionMode, requested: requested,
+                                                  supported: permissionModes(runtime.capabilities, model: choice, in: modelCatalogs[key]))
         var session = CompanionSession()
         session.runtime = runtime
         session.profileID = RuntimeRoute.defaultProfile(runtime, defaults: preferences)

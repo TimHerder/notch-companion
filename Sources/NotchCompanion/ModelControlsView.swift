@@ -42,7 +42,7 @@ struct ModelControlsView: View {
             let contextDetail = context.map { usage in
                 [percentage, usage.detail].compactMap { $0 }.joined(separator: " · ")
             } ?? "The runtime has not reported context usage yet. Send a message to receive a report."
-            let modes = session.capabilities.supportedPermissionModes
+            let modes = model.permissionModes(for: session)
             let theme = PanelTheme.current
             // The label never collapses to "…": Runtime default and a name of a dozen characters or fewer
             // stay whole; a longer name truncates but keeps about a dozen.
@@ -53,6 +53,8 @@ struct ModelControlsView: View {
                 if model.showPermissionModes && !modes.isEmpty {
                     Button {
                         choosingPermissions.toggle()
+                        // Auto shows once Claude's catalog says the model has it.
+                        if choosingPermissions, session.capabilities.supportedPermissionModes.contains(.auto) { Task { await model.loadModels(for: key) } }
                         choosingModel = false; showingContext = false; choosingGoal = false
                     } label: {
                         // In a tight row the mode keeps its glyph; its name stays in help and VoiceOver.

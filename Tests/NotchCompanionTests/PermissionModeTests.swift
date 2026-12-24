@@ -5,10 +5,14 @@ import XCTest
     var onEvent: ((String, [String: Any]) -> Void)?
     var onConnectionChange: ((Bool, String?) -> Void)?
     var calls: [(String, [String: Any])] = []
+    var catalog: RuntimeModelCatalog?
+    var refusal: Error?
     func connect() async throws { onConnectionChange?(true, nil) }
     func disconnect() { onConnectionChange?(false, nil) }
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         calls.append((method, params))
+        if method == "session.permission.set", let refusal { throw refusal }
+        if method == "session.create", let catalog { return ["session_id": "live", "stored_session_id": "saved", "catalog": catalog] }
         if method == "session.create" || method == "session.resume" { return ["session_id": "live", "stored_session_id": "saved"] }
         return [:]
     }
@@ -34,7 +38,14 @@ import XCTest
         var old = CompanionSession(); old.runtime = .claude
         old.runtimeInfo = RuntimeSessionInfo(capabilities: RuntimeCapabilities(resume: true))
         XCTAssertEqual(old.capabilities.supportedPermissionModes, PermissionMode.allCases)
+        old.runtimeInfo?.capabilities?.permissionModes = ["ask", "autoEdit", "plan", "fullAccess"]
+        XCTAssertEqual(old.capabilities.supportedPermissionModes, PermissionMode.allCases, "A list saved before Auto existed is not a limit")
+        for runtime in RuntimeKind.allCases where runtime != .claude {
+            XCTAssertFalse(runtime.capabilities.supportedPermissionModes.contains(.auto), "Auto is Claude Code's: \(runtime.rawValue)")
+        }
+        XCTAssertNil(ACPProtocolState.permissionModes(["availableModes": [["id": "auto"]]])[.auto])
         old.runtime = .hermes
+        old.runtimeInfo?.capabilities?.permissionModes = nil
         XCTAssertEqual(old.capabilities.supportedPermissionModes, [], "Harnesses without a mapping hide the picker")
     }
 
@@ -86,6 +97,102 @@ import XCTest
         let before = transport.calls.count
         await model.send()
         XCTAssertFalse(transport.calls[before...].contains { $0.0 == "session.permission.set" }, "Unmapped harnesses never receive a mode")
+    }
+
+    func testAutoIsOfferedOnlyWhereClaudeReportsItAndFollowsTheModelOnSend() async throws {
+        let rows: [[String: Any]] = [["value": "default", "resolvedModel": "new", "supportsAutoMode": true], ["value": "old", "resolvedModel": "old"]]
+        let catalog = ClaudeClient.catalog(rows)
+        XCTAssertEqual(catalog.models.map(\.offersAuto), [true, false])
+        for settings in [["permissions": ["disableAutoMode": "disable"]], ["disableAutoMode": "disable"]] as [[String: Any]] {
+            XCTAssertEqual(ClaudeClient.catalog(rows, settings: ["effective": settings]).models.map(\.offersAuto), [false, false], "Turned off in the settings")
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "notch-auto-tests-\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        let transport = PermissionFixture()
+        let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)
+        defer { model.shutdown(); preferences.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        await model.connect()
+        await model.newSession(showPanel: false, runtime: .claude)
+        let id = try XCTUnwrap(model.currentID)
+        model.sessions[0].trustedProjectPath = URL(fileURLWithPath: model.workspacePath).standardizedFileURL.resolvingSymlinksInPath().path
+        let key = model.modelCatalogKey(for: model.sessions[0])
+        model.modelCatalogs[key] = nil
+        model.setPermissionMode(.auto, for: id)
+        XCTAssertNil(model.current?.permissionMode, "Not offered before Claude's catalog is read")
+        model.modelCatalogs[key] = catalog
+        XCTAssertEqual(model.permissionModes(for: model.sessions[0]), [.ask, .autoEdit, .auto, .plan, .fullAccess])
+        model.sessions[0].modelOverride = RuntimeModelChoice(model: "old")
+        XCTAssertEqual(model.permissionModes(for: model.sessions[0]), [.ask, .autoEdit, .plan, .fullAccess])
+        model.setPermissionMode(.auto, for: id)
+        XCTAssertNil(model.current?.permissionMode, "Not for a model without it")
+        model.sessions[0].modelOverride = RuntimeModelChoice(model: "new")
+        var confirmations = 0
+        model.fullAccessDecision = { _ in confirmations += 1; return true }
+        model.setPermissionMode(.auto, for: id)
+        XCTAssertEqual(model.current?.permissionMode, .auto)
+        XCTAssertEqual(confirmations, 0)
+        let saved = try JSONDecoder().decode(CompanionSession.self, from: JSONEncoder().encode(model.sessions[0]))
+        XCTAssertEqual(saved.permissionMode, .auto)
+
+        transport.catalog = catalog
+        transport.refusal = AppError("Claude Code: Cannot set permission mode to auto: auto mode unavailable for this model.")
+        model.draft = "Fix it"
+        await model.send()
+        func steps() -> [String] { transport.calls.map(\.0).filter { ["session.model.set", "session.permission.set", "prompt.submit"].contains($0) } }
+        XCTAssertEqual(steps(), ["session.model.set", "session.permission.set"], "Claude checks Auto against the model, so it goes last; a refusal sends nothing")
+        XCTAssertEqual(model.draft, "Fix it")
+        XCTAssertEqual(model.current?.permissionMode, .auto)
+        XCTAssertTrue(model.errorMessage?.contains("unavailable for this model") == true, model.errorMessage ?? "")
+        transport.refusal = nil
+        await model.send()
+        XCTAssertEqual(steps().suffix(3), ["session.model.set", "session.permission.set", "prompt.submit"])
+        XCTAssertEqual(transport.calls.last { $0.0 == "session.permission.set" }?.1["mode"] as? String, "auto")
+    }
+
+    func testClaudeVerifiesAutoAndNeverLaunchesBypassForIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-claude-auto-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("claude")
+        // Claude Code 2.1.358's refusal, and a CLI that answers with another mode.
+        let source = #"""
+        #!/usr/bin/env python3
+        import json, os, sys
+        with open('launches', 'a') as log: log.write(json.dumps(sys.argv[1:]) + '\n')
+        model = 'new'
+        for line in sys.stdin:
+            frame = json.loads(line)
+            if frame['type'] != 'control_request': continue
+            request = frame['request']; kind = request['subtype']; body = {}
+            response = {'subtype': 'success', 'request_id': frame['request_id']}
+            if kind == 'initialize': body = {'session_state': 'idle', 'models': [{'value': name, 'resolvedModel': name, 'supportsAutoMode': name != 'old'} for name in ['new', 'old', 'other']]}
+            if kind == 'set_model': model = request['model']
+            if kind == 'set_permission_mode': body = {'mode': 'default' if model == 'other' else request['mode']}
+            if kind == 'set_permission_mode' and request['mode'] == 'auto' and model == 'old':
+                response.update(subtype='error', error='Cannot set permission mode to auto: auto mode unavailable for this model', error_code='auto_mode_model')
+            else: response['response'] = body
+            print(json.dumps({'type': 'control_response', 'response': response}), flush=True)
+        """#
+        try Data(source.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let client = ClaudeClient(profileID: directory.path, executableURL: executable)
+        defer { client.disconnect() }
+        try await client.connect()
+        let created = try await client.request("session.create", params: ["cwd": directory.path, "project_trusted": true, "permission_mode": "auto"])
+        let id = try XCTUnwrap(created["session_id"] as? String)
+        XCTAssertEqual((created["catalog"] as? RuntimeModelCatalog)?.models.map(\.offersAuto), [true, false, true])
+        let auto: [String: Any] = ["session_id": id, "mode": "auto"]
+        let applied = try await client.request("session.permission.set", params: auto)
+        XCTAssertEqual(applied["mode"] as? String, "auto")
+        for (model, words) in [("old", "auto mode unavailable for this model. Your message was not sent."), ("other", "did not apply the selected permission mode")] {
+            _ = try await client.request("session.model.set", params: ["session_id": id, "model": model])
+            do { _ = try await client.request("session.permission.set", params: auto); XCTFail("Auto must be refused on \(model)") }
+            catch { XCTAssertTrue(error.localizedDescription.contains(words), error.localizedDescription) }
+        }
+        let launches = try String(contentsOf: directory.appendingPathComponent("launches"), encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(launches.count, 1, "Auto never reopens the process")
+        XCTAssertFalse(launches[0].contains("--allow-dangerously-skip-permissions"))
     }
 
     func testCodexOverrideGoesOnTurnStartOnlyWhenSetAndInheritRestoresOnce() async throws {
@@ -140,10 +247,12 @@ import XCTest
         XCTAssertEqual(policy(turns[5]), "on-request")
         XCTAssertEqual((turns[5]["sandboxPolicy"] as? [String: Any])?["writableRoots"] as? [String], ["/extra"], "Auto-edit keeps the profile's workspace roots")
         XCTAssertEqual(sandbox(turns[6]), "readOnly")
-        do {
-            _ = try await client.request("session.permission.set", params: ["session_id": sid, "mode": "unknown"])
-            XCTFail("An unmapped mode must be rejected")
-        } catch {}
+        for mode in ["unknown", "auto"] {
+            do {
+                _ = try await client.request("session.permission.set", params: ["session_id": sid, "mode": mode])
+                XCTFail("An unmapped mode must be rejected: \(mode)")
+            } catch {}
+        }
     }
 
     func testCodexRejectedPermissionAndPlanResetsAreRetriedUntilAccepted() async throws {

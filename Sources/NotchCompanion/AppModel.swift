@@ -687,10 +687,20 @@ final class AppModel: ObservableObject {
         return !session.capabilities.supportedPermissionModes.isEmpty && isSettled(session)
     }
 
+    /// The modes usable with this model. Only Auto depends on one: Claude Code reports which, so an unread catalog offers none.
+    func permissionModes(_ capabilities: RuntimeCapabilities, model: RuntimeModelChoice?, in catalog: RuntimeModelCatalog?) -> [PermissionMode] {
+        let option = (model ?? catalog?.defaultModel).flatMap { catalog?.option(for: $0) }
+        return capabilities.supportedPermissionModes.filter { $0 != .auto || option?.offersAuto == true }
+    }
+    func permissionModes(for session: CompanionSession) -> [PermissionMode] {
+        let running = session.runtimeInfo?.model.map { RuntimeModelChoice(model: $0, provider: session.runtimeInfo?.provider) }
+        return permissionModes(session.capabilities, model: session.modelOverride ?? running, in: modelCatalogs[modelCatalogKey(for: session)])
+    }
+
     /// Nil returns to Inherit. Full access asks once per session.
     func setPermissionMode(_ mode: PermissionMode?, for id: String) {
         guard canChangePermissionMode(id), let session = sessions.first(where: { $0.id == id }),
-              mode.map(session.capabilities.supportedPermissionModes.contains) ?? true else { return }
+              mode.map(permissionModes(for: session).contains) ?? true else { return }
         if mode == .fullAccess, !session.fullAccessConfirmed {
             let message = "\(session.runtime.title) will edit files and run commands in this session without asking you first. It applies to the next message you send here."
             let confirmed: Bool
@@ -1893,17 +1903,20 @@ final class AppModel: ObservableObject {
             let capabilities = sessions.first(where: { $0.id == localID })?.capabilities ?? session.capabilities
             guard attachments.isEmpty || capabilities.attachments else { throw AppError("\(session.runtime.title) cannot receive attachments through this interface. Remove the staged files before sending.") }
             guard !attachments.contains(where: \.isImage) || capabilities.images else { throw AppError("\(session.runtime.title) cannot receive images through this interface. Remove the staged images before sending.") }
-            // Before the model: Claude may reopen its idle process to allow Full access.
             let modes = capabilities.supportedPermissionModes
             if let mode = session.permissionMode, !modes.contains(mode) {
                 throw AppError("\(session.runtime.title) no longer offers \(mode.title) for this session. Choose another permission mode or Default permissions.")
             }
-            if !modes.isEmpty, session.permissionMode != nil || permissionOverrides.contains(localID) {
+            func applyPermissionMode() async throws {
+                guard !modes.isEmpty, session.permissionMode != nil || permissionOverrides.contains(localID) else { return }
                 var params: [String: Any] = ["session_id": sid]
                 if let mode = session.permissionMode { params["mode"] = mode.rawValue }
                 _ = try await client.request("session.permission.set", params: params)
                 if session.permissionMode == nil { permissionOverrides.remove(localID) } else { permissionOverrides.insert(localID) }
             }
+            // Before the model: Claude may reopen its idle process to allow Full access. Auto goes after it: Claude checks Auto
+            // against the model, and switching to one without it silently returns the session to its default mode.
+            if session.permissionMode != .auto { try await applyPermissionMode() }
             if let choice = session.modelOverride {
                 let reported = sessions.first { $0.id == localID }?.runtimeInfo
                 if session.runtime == .codex || session.runtime == .claude || choice.reasoningEffort != nil || reported?.model != choice.model ||
@@ -1911,6 +1924,7 @@ final class AppModel: ObservableObject {
                     try await applyModel(choice, sessionID: sid)
                 }
             }
+            if session.permissionMode == .auto { try await applyPermissionMode() }
             guard save() else { throw AppError("The session registry could not be saved. No message was sent.") }
             var references: [String] = []
             for attachment in attachments {

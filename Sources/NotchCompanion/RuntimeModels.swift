@@ -29,6 +29,8 @@ struct RuntimeModelOption: Identifiable, Equatable {
     var reasoningEfforts: [String] = []
     var defaultReasoningEffort: String? = nil
     var offersUltracode = false
+    /// Claude Code's Auto permission mode works with this model and its settings do not turn it off.
+    var offersAuto = false
     var id: String { choice.id }
 
     static func effortTitle(_ effort: String) -> String { effort == "xhigh" ? "Extra high" : effort.capitalized }
