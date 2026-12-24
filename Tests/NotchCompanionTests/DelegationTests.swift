@@ -286,6 +286,46 @@ import XCTest
         XCTAssertEqual(model.sessions.first { $0.id == grandchildID }?.delegation?.cancelled, true)
     }
 
+    func testStopPausesTheUsersQueuedMessagesInAChildAndTheyStillGoOut() async throws {
+        let (model, transport, storage, _) = makeModel()
+        let (parentID, caller) = try await activeParent(model)
+        let started = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Look"])
+        let childID = try XCTUnwrap(child(model, task: started["taskId"])).id
+        model.selectSession(childID)
+        model.draft = "Then check the tests"
+        await model.send(queue: true)
+        _ = try await model.handleDelegationTool(caller, name: "notch_session_send", arguments: ["sessionId": childID, "message": "From the parent", "mode": "queue"])
+        XCTAssertEqual(model.current?.queuedSends.count, 2)
+        await model.interrupt(sessionID: parentID)
+        XCTAssertEqual(model.current?.queuedSends.map(\.text), ["Then check the tests"], "Only the agent's message is dropped")
+        XCTAssertEqual(model.current?.queuedSends.first?.paused, true)
+        XCTAssertTrue(try String(contentsOf: storage, encoding: .utf8).contains("Then check the tests"))
+        finish(model, childID, text: "", status: "interrupted")
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(transport.prompts(childID).count, 1, "Paused, not sent")
+
+        model.resumeQueuedSends()
+        await eventually { transport.prompts(childID).last == "Then check the tests" }
+        XCTAssertEqual(model.current?.delegation?.cancelled, false, "Your message continues the stopped child")
+    }
+
+    func testStopPausesAMessageQueuedBehindAGrandchild() async throws {
+        let (model, transport, _, _) = makeModel()
+        let (parentID, caller) = try await activeParent(model)
+        let started = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Child"])
+        let childID = try XCTUnwrap(child(model, task: started["taskId"])).id
+        _ = try await model.handleDelegationTool(DelegationCaller(sessionID: childID, runtime: .codex, subagent: true),
+                                                 name: "delegate_task", arguments: ["task": "Grandchild"])
+        finish(model, childID, text: "Waiting for it.")
+        model.selectSession(childID)
+        model.draft = "Then report"
+        await model.send(queue: true)
+        await model.interrupt(sessionID: parentID)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.current?.queuedSends.map(\.paused), [true])
+        XCTAssertEqual(transport.prompts(childID).count, 1, "Stop never starts a turn")
+    }
+
     func testAWakeIsDeliveredOnceAcrossARestartAndSkippedAfterTaskStatus() async throws {
         let (model, transport, storage, defaults) = makeModel()
         let (parentID, caller) = try await activeParent(model)
@@ -865,6 +905,73 @@ import XCTest
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(transport.count("prompt.submit"), attempts, "Kept for a later run instead")
         XCTAssertEqual(model.sessions.first { $0.id == parentID }?.queuedSends.count, 1, "Not dropped")
+    }
+
+    func testAFailedAutomatedMessageBlocksNothingAndGoesOutAfterTheNextAcceptedSend() async throws {
+        let (model, transport, _, _) = makeModel()
+        let (id, _) = try await activeParent(model)
+        finish(model, id, text: "Done.")
+        transport.rejectSubmits = ["rt-" + id]
+        model.update(id) { $0.queuedSends = [QueuedSend(id: "watch", text: "CI failed", kind: ChatMessage.pullRequestWatch)] }
+        model.processDelegationWakes()
+        await eventually { model.failedDeliveries == ["watch"] }
+        XCTAssertFalse(model.hasActiveWork, "Quit does not wait for it")
+        XCTAssertTrue(model.gitActionsIdle(id))
+        XCTAssertNil(try model.rewindBlocker(XCTUnwrap(model.current)), "Nor does Edit from here")
+
+        // The harness works again: Return sends, and the message follows that turn.
+        transport.rejectSubmits = []
+        model.draft = "Next"
+        await model.send()
+        XCTAssertEqual(transport.prompts(id).last, "Next", model.errorMessage ?? "")
+        XCTAssertTrue(model.failedDeliveries.isEmpty)
+        XCTAssertEqual(model.current?.queuedSends.map(\.id), ["watch"])
+        finish(model, id, text: "Did it.")
+        XCTAssertTrue(model.hasActiveWork, "It is on its way again, so Quit waits")
+        await eventually { transport.prompts(id).last == "CI failed" && model.current?.queuedSends.isEmpty == true }
+    }
+
+    func testAFailedWakeIsTriedAgainAfterTheNextAcceptedSend() async throws {
+        let (model, transport, _, _) = makeModel()
+        let (parentID, caller) = try await activeParent(model, runtime: .pi)
+        let started = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Review"])
+        let childID = try XCTUnwrap(child(model, task: started["taskId"])).id
+        finish(model, parentID, text: "Waiting.")
+        transport.rejectSubmits = ["rt-" + parentID]
+        finish(model, childID, text: "Two findings.")
+        await eventually { model.failedDeliveries == [childID] }
+        transport.rejectSubmits = []
+        model.selectSession(parentID)
+        model.draft = "Anything new?"
+        await model.send()
+        finish(model, parentID, text: "Let me see.")
+        await eventually { transport.prompts(parentID).last?.contains("Two findings.") == true }
+    }
+
+    func testAWakeDuringAGitActionWaitsForIt() async throws {
+        let (model, transport, _, _) = makeModel()
+        let (parentID, caller) = try await activeParent(model, runtime: .pi)
+        let started = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Review"])
+        let childID = try XCTUnwrap(child(model, task: started["taskId"])).id
+        finish(model, parentID, text: "Waiting.")
+        model.gitActions(for: parentID).working = "Pushing…"
+        finish(model, childID, text: "Two findings.")
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(transport.prompts(parentID).count, 1)
+        XCTAssertTrue(model.failedDeliveries.isEmpty)
+        model.gitActions(for: parentID).working = nil
+        await eventually { transport.prompts(parentID).last?.contains("Two findings.") == true }
+    }
+
+    func testWaitingForASessionIgnoresMessagesThatCannotGoOut() async throws {
+        let (model, _, _, _) = makeModel()
+        let (_, caller) = try await activeParent(model)
+        var other = CompanionSession(id: "other", title: "Other", state: .finished)
+        other.queuedSends = [QueuedSend(id: "paused", text: "Later", paused: true),
+                             QueuedSend(id: "resume", text: QueuedSend.resumeText, notBefore: Date().addingTimeInterval(3_600), resumesTurnID: "u")]
+        model.sessions.append(other)
+        let result = try await model.handleDelegationTool(caller, name: "notch_session_wait", arguments: ["sessionId": "other", "timeoutMs": 1_000])
+        XCTAssertEqual(result["timedOut"] as? Bool, false)
     }
 
     func testARefusedSteerIsQueuedAfterTheTurnAndNotRetriedPerEvent() async throws {

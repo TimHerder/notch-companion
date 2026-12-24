@@ -335,7 +335,7 @@ final class AppModel: ObservableObject {
         submitting || !backgroundSubmissions.isEmpty || !delegationCreations.isEmpty
             || sessions.contains { $0.isBusy || ($0.pendingSubmission != nil && $0.runtimeID != nil) } || !unfinishedParents.isEmpty
             || unfinishedChildren.values.contains(where: { !$0.isEmpty })
-            || sessions.contains { $0.runtime.isSupported && $0.pendingSubmission == nil && $0.queuedSends.contains { $0.waitsForIdle && !$0.isAutomation && $0.paused != true && $0.isDue() || $0.isAutomation && !failedDeliveries.contains($0.id) } }
+            || sessions.contains { $0.runtime.isSupported && $0.pendingSubmission == nil && $0.queuedSends.contains { $0.waitsForIdle && isDeliverable($0) } }
     }
     var visibleSessions: [CompanionSession] {
         let query = sessionSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -876,6 +876,7 @@ final class AppModel: ObservableObject {
         deferredOperationTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             guard let self, !Task.isCancelled, self.deferredOperation == operation, !self.hasActiveWork else { return }
+            self.deferredOperationTask = nil // This task: cancelling it would cancel the operation.
             await self.performOperation(operation)
         }
     }
@@ -1651,7 +1652,7 @@ final class AppModel: ObservableObject {
         if session.pendingSubmission != nil {
             if !session.isBusy { await submit(reply: nil); processDelegationWakes() }
             else { errorMessage = "Wait for this turn to finish, then check the last send before sending more input." }
-        } else if session.isBusy || session.queuedSends.contains(where: { $0.paused != true }) {
+        } else if session.isBusy || session.queuedSends.contains(where: isDeliverable) {
             if queue { enqueueDraft() }
             else { await steerDraft() }
         } else { await submit(reply: nil) }
@@ -1868,6 +1869,8 @@ final class AppModel: ObservableObject {
             target.stagedSubmission = StagedSubmission(message: message, draft: queuedAttachments != nil ? reply : reply == nil ? session.draft : nil,
                                                         attachments: attachments)
             if reply == nil { target.draft = ""; target.attachments = [] }
+            // Your message, or one queued since the Stop, continues a stopped child.
+            if !background || target.queuedSends.contains(where: { $0.id == turnID }) { target.delegation?.cancelled = false }
             if target.title == "New session" { target.title = String(text.prefix(64)); target.titleIsAutomatic = true }
         }
         guard save() else {
@@ -1963,6 +1966,8 @@ final class AppModel: ObservableObject {
             requestedSubmission = true
             _ = try await client.request("prompt.submit", params: ["session_id": sid, "text": prompt, "surface": "hud", "turn_id": turnID])
             confirmSubmission(localID)
+            // The harness takes messages again, so what failed here is tried again after this turn.
+            failedDeliveries.subtract(session.queuedSends.map(\.id) + delegatedChildren(of: localID))
             if !background { page = .session; play(.send) }
             save()
             return true
@@ -1987,6 +1992,8 @@ final class AppModel: ObservableObject {
                 let accepted = requestedSubmission && appendedTurnID != nil && !uncertain
                     && sessions.first(where: { $0.id == localID })?.messages.contains(where: { $0.id == appendedTurnID }) == true
                 if !accepted {
+                    // No turn will end this send, so a Stop pressed meanwhile stops waiting for one.
+                    if requestedSubmission { unfinishedParents.remove(localID) }
                     update(localID) { target in
                         target.state = uncertain && !rejected ? .interrupted : .failed
                         if target.state == .failed { target.completionID = UUID().uuidString }

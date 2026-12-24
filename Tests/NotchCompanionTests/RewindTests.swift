@@ -7,6 +7,7 @@ import XCTest
     var calls: [(String, [String: Any])] = []
     var failing: [String: Error] = [:]
     var rewound: [String: Any] = ["rewound": true]
+    var onRewind: (() async -> Void)?
     func connect() async throws { onConnectionChange?(true, nil) }
     func disconnect() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
@@ -14,7 +15,7 @@ import XCTest
         if let error = failing[method] { throw error }
         switch method {
         case "session.resume": return ["session_id": "live-resumed", "stored_session_id": params["session_id"] ?? "", "history_complete": false]
-        case "session.rewind": return rewound
+        case "session.rewind": await onRewind?(); return rewound
         default: return [:]
         }
     }
@@ -281,9 +282,26 @@ import XCTest
         XCTAssertEqual(model.sessions[1].draft, "Edit README")
     }
 
+    func testAQueuedMessageInTheSameFolderFollowsTheRestore() async throws {
+        var other = CompanionSession(id: "other", runtimeID: "live-other", title: "Other", state: .finished, workspacePath: folder.path)
+        other.runtime = .codex
+        model.sessions = [session(.opencode), other]
+        model.rewindDecision = { _, _ in .files }
+        transport.onRewind = { [self] in
+            model.update("other") { $0.queuedSends = [QueuedSend(id: "watch", text: "CI failed", kind: ChatMessage.pullRequestWatch)] }
+            model.processDelegationWakes()
+            try? await Task.sleep(for: .milliseconds(50)) // the restore takes a while
+        }
+        await model.editFromHere("u2", in: "s")
+        for _ in 0..<200 where model.sessions[1].queuedSends.isEmpty == false { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(model.failedDeliveries.isEmpty)
+        XCTAssertEqual(transport.calls.map(\.0).filter { ["session.rewind", "prompt.submit"].contains($0) }, ["session.rewind", "prompt.submit"])
+    }
+
     func testARemovedResultNeverWakesTheParentAgain() async {
         var delegated = child()
         delegated.delegation = DelegationRecord(taskID: "task", wokenCompletionID: "result", wakeMessageID: "wake")
+        delegated.queuedSends = [QueuedSend(id: "r", text: QueuedSend.resumeText, notBefore: Date().addingTimeInterval(3_600), resumesTurnID: "cu")]
         var earlier = CompanionSession(id: "earlier", title: "Earlier", workspacePath: folder.path)
         earlier.parentSessionID = "s"
         earlier.delegation = DelegationRecord(taskID: "task-2", wakeMessageID: "wake-2")
@@ -293,6 +311,7 @@ import XCTest
         model.rewindDecision = { _, _ in .conversation }
         await model.editFromHere("u2", in: "s")
         XCTAssertEqual(model.sessions.first { $0.id == "child" }?.delegation?.completionWake, false, "a child of a removed turn")
+        XCTAssertEqual(model.sessions.first { $0.id == "child" }?.queuedSends, [], "nor does it resume at its reset")
         XCTAssertEqual(model.sessions.first { $0.id == "earlier" }?.delegation?.completionWake, false, "a wake that left the conversation")
     }
 
@@ -329,6 +348,9 @@ import XCTest
         model.sessions[0].queuedSends = [QueuedSend(id: "a", text: "Nightly check", kind: "scheduled:Nightly")]
         XCTAssertEqual(model.rewindBlocker(model.sessions[0]), "Wait for the scheduled message to be sent, or cancel it.")
         model.sessions[0].queuedSends = [QueuedSend(id: "w", text: "Checks failed", kind: ChatMessage.pullRequestWatch)]
+        model.failedDeliveries = ["w"]
+        XCTAssertNil(model.rewindBlocker(model.sessions[0]), "It is not on its way, and has no row to cancel")
+        model.failedDeliveries = []
         XCTAssertNotNil(model.rewindBlocker(model.sessions[0]))
         model.rewindDecision = { _, _ in XCTFail("refused before asking"); return .conversation }
         await model.editFromHere("u2", in: "s")

@@ -212,7 +212,10 @@ enum GitActions {
     @Published var body = ""
     @Published var base = ""
     /// What is running, such as “Committing…”.
-    @Published var working: String?
+    @Published var working: String? {
+        // Messages that came due meanwhile waited for it.
+        didSet { if working == nil, oldValue != nil { model?.processDelegationWakes() } }
+    }
     @Published var error: String?
     @Published var notice: String?
     /// Tests inject `gh` (or its absence) instead of the installed one.
@@ -285,17 +288,21 @@ enum GitActions {
             form = nil
             notice = "Committed \(hash)."
         } catch { self.error = error.localizedDescription }
-        working = nil
         await refresh()
+        // Push marks itself working at once, so nothing can start between the two.
+        working = nil
         if thenPush, self.error == nil { await push() }
     }
 
     /// The first call asks first when the branch needs it; `confirmed` pushes what that confirmation named.
     func push(confirmed: Bool = false) async {
-        guard working == nil, model?.gitActionsIdle(sessionID) == true else { return }
-        // Marked working before any wait, so a send cannot start meanwhile.
-        working = "Pushing…"; error = nil; notice = nil
+        guard working == nil else { return }
+        // Marked working before any wait, so a send cannot start meanwhile, and before the idle
+        // check, so a message that arrived during the commit waits for the push too.
+        working = "Pushing…"
         defer { working = nil }
+        guard model?.gitActionsIdle(sessionID) == true else { return }
+        error = nil; notice = nil
         await refresh(recreating: true)
         guard error == nil, let repository, model?.gitActionsIdle(sessionID) == true else { return }
         guard let branch = repository.branch else { error = "This checkout is not on a branch, so there is nothing to push."; return }

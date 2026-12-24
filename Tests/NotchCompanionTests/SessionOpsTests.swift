@@ -250,6 +250,30 @@ import XCTest
         XCTAssertEqual(model.current?.messages.last { $0.role == "user" }?.id, entry.id, "Sent through the normal send path")
     }
 
+    func testReturnSendsAndGitActionsRunWhileAResumeWaits() async throws {
+        _ = limitStopped()
+        model.resumeAtReset(model.currentID!, turn: "u2")
+        XCTAssertTrue(model.gitActionsIdle(model.currentID!))
+        model.draft = "Something else"
+        await model.send()
+        XCTAssertEqual(transport.methods("prompt.submit").last?["text"] as? String, "Something else", model.errorMessage ?? "")
+        XCTAssertTrue(model.current?.queuedSends.isEmpty == true)
+    }
+
+    func testAResumeDueDuringAGitActionWaitsForIt() async throws {
+        _ = limitStopped()
+        let id = model.currentID!
+        model.resumeAtReset(id, turn: "u2")
+        let entry = try XCTUnwrap(model.current?.queuedSends.first)
+        model.gitActions(for: id).working = "Pushing…"
+        model.sendResumeNow(entry.id)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.current?.queuedSends.map(\.id), [entry.id], "Kept, not dropped")
+        XCTAssertTrue(transport.methods("prompt.submit").isEmpty)
+        model.gitActions(for: id).working = nil
+        try await wait { transport.methods("prompt.submit").last?["text"] as? String == QueuedSend.resumeText }
+    }
+
     func testAResumeNeverFollowsANewerMessageAnotherFailureOrAMissingReset() async throws {
         _ = limitStopped()
         let id = model.currentID!

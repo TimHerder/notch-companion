@@ -1082,7 +1082,8 @@ identify selection.
   and child work. Stop, a failed turn, a disconnected frontend or restart pauses
   them until **Resume queued messages**. A refused queued send keeps its one
   saved copy and pauses the rest. Unconfirmed sends keep **Check last send**
-  protection. A normal idle send works while the queue is paused.
+  protection. A normal idle send works while the queue is paused, while a
+  Resume at reset waits and after an automated message failed.
   **Resume at reset** queues one “Continue where you left off.” that is not
   sent before the reset. Its row reads **Resumes at 3:40 PM** with **Send
   now** and Cancel (no Edit or Steer; Option–↑ and Command–Shift–Return skip

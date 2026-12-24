@@ -150,6 +150,7 @@ final class SessionManagementTests: XCTestCase {
         try await waitUntil { transport.connectCount == 1 }
         XCTAssertEqual(transport.disconnectCount, 1)
         XCTAssertEqual(transport.connectCount, 1)
+        XCTAssertFalse(transport.connectWasCancelled, "Its requests run in a live task")
         XCTAssertNil(model.deferredOperation)
     }
 
@@ -595,7 +596,9 @@ private final class ManagementTransport: HermesTransport {
     var promptWaiter: CheckedContinuation<[String: Any], Error>?
     var answerWaiter: CheckedContinuation<[String: Any], Error>?
 
-    func connect() async throws { connectCount += 1; onConnectionChange?(true, nil) }
+    var connectWasCancelled = false
+
+    func connect() async throws { connectCount += 1; connectWasCancelled = Task.isCancelled; onConnectionChange?(true, nil) }
     func disconnect() {
         disconnectCount += 1
         promptWaiter?.resume(throwing: HermesClientError.disconnected)
