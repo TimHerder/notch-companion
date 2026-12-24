@@ -705,7 +705,8 @@ final class AppModel: ObservableObject {
             modelCatalogs[key] = catalog
             if let hosts = result["hosts_delegation"] as? Bool { delegationHosting[key.route] = hosts }
         } catch {
-            if connectGeneration == generation { modelCatalogErrors[key] = "Models unavailable. \(error.localizedDescription)" }
+            // A quiet reread that fails leaves the list that is already there.
+            if connectGeneration == generation, refresh || modelCatalogs[key] == nil { modelCatalogErrors[key] = "Models unavailable. \(error.localizedDescription)" }
         }
     }
 

@@ -235,7 +235,8 @@ final class SharedHermesClient: RuntimeTransport {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 readyWaiter = continuation
                 startupTask = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(for: .seconds(70)) } catch { return }
+                    // Hermes needs a few seconds of work, which took over a minute on a Mac busy with other jobs.
+                    do { try await Task.sleep(for: .seconds(180)) } catch { return }
                     guard let self, self.generation == runID, !self.ready else { return }
                     self.fail(HermesClientError.timedOut("frontend startup"))
                 }

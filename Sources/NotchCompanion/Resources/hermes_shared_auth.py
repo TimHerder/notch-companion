@@ -8,11 +8,13 @@ Nothing here is used by the legacy private-home bridge.
 from __future__ import annotations
 
 import base64
+import errno
 import functools
 import importlib.util
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -48,18 +50,68 @@ def _replace_aliases(original, replacement):
 
 
 CLAUDE_CODE = "claude-subscription-directsdk-experimental"  # Hermes's official Claude subscription plugin
-UNVERIFIED_CLAUDE = "The companion could not verify the Claude Code that Hermes would start, so it was not started. Reinstall Claude Code from claude.ai/install, then reconnect."
+UNVERIFIED_CLAUDE = "The companion found no Claude Code signed by Anthropic for Hermes to start. Install it from claude.ai/install, then reconnect."
+
+
+CLAUDE_COMMAND = "CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND"  # the plugin's own setting for another Claude Code
+_claude_commands = set()
+
+
+def _file_identity(executable):
+    path = os.path.realpath(executable)
+    info = os.stat(path)
+    return path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 @functools.lru_cache(maxsize=None)
-def _is_claude_code(executable):
-    """Whether this is Anthropic's signed Claude Code: the only program the sandbox lets save that login."""
+def _signed_by_anthropic(identity):
     requirement = '=anchor apple generic and identifier "com.anthropic.claude-code" and certificate leaf[subject.OU] = "Q6L2SF6YDW"'
+    return subprocess.run(["/usr/bin/codesign", "--verify", "-R", requirement, identity[0]],
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0
+
+
+def _is_claude_code(executable):
+    """Whether this file, as it is now, is Anthropic's signed Claude Code: the only program the sandbox lets save that login."""
     try:
-        return subprocess.run(["/usr/bin/codesign", "--verify", "-R", requirement, executable],
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0
+        identity = _file_identity(executable)
+        return _signed_by_anthropic(identity) and _file_identity(executable) == identity
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _guard_claude_launches():
+    """Refuse every direct start of an unverified `claude` in this process, a plugin's import-time probes included."""
+    native = subprocess.Popen.__init__
+    if getattr(native, "notch_guard", False):
+        return
+
+    def start(self, args, *rest, **options):
+        program = options.get("executable") or (args if isinstance(args, (str, bytes, os.PathLike)) else next(iter(args), ""))
+        program = os.path.expanduser(os.fsdecode(program))
+        if not options.get("shell") and (os.path.basename(program) in ("claude", "claude.exe") or os.path.abspath(program) in _claude_commands):
+            found = shutil.which(program, path=(options.get("env") or os.environ).get("PATH"))
+            if found and not _is_claude_code(found):
+                raise PermissionError(errno.EACCES, UNVERIFIED_CLAUDE, found)
+        native(self, args, *rest, **options)
+
+    start.notch_guard = True
+    subprocess.Popen.__init__ = start
+
+
+def pin_claude_code():
+    """Process-only settings of the Claude plugin, set before it loads and again after every profile reload.
+
+    The plugin starts what its own setting names, in this process and in Hermes's separate plugin host, which
+    inherits it. Without a verified Claude Code that is a program that does nothing, never another `claude`.
+    """
+    os.environ["DISABLE_AUTOUPDATER"] = "1"  # or the plugin would run `claude update` itself
+    for command in (os.environ.get(CLAUDE_COMMAND, "").strip(), "claude"):
+        found = shutil.which(os.path.expanduser(command)) if command else None
+        if found and _is_claude_code(found):
+            os.environ[CLAUDE_COMMAND] = os.path.abspath(found)
+            _claude_commands.add(os.path.abspath(found))
+            return
+    os.environ[CLAUDE_COMMAND] = "/usr/bin/false"
 
 
 DECLINED = "notch_declined"
@@ -125,8 +177,9 @@ def install_authentication_guard():
     seeds/normalizes/persists auth.json even on reads, so it is deliberately not
     called. Only existing static rows enter this process; OAuth rows never do.
     """
+    _guard_claude_launches()
+    pin_claude_code()
     declined = _guard_provider_plugins()  # before these imports discover plugins
-    os.environ.setdefault("DISABLE_AUTOUPDATER", "1")  # or the Claude plugin would run `claude update` itself
     from hermes_cli import auth, auth_codex, runtime_provider
     from agent import credential_pool, anthropic_credentials
 
@@ -256,9 +309,9 @@ def install_authentication_guard():
             from hermes_cli.auth_external_process import external_process_command_and_path
             from providers import get_provider_profile
             command = external_process_command_and_path(get_provider_profile(provider))[1]
-            if command and not _is_claude_code(os.path.realpath(command)):
+            if not command or not _is_claude_code(command):
                 fail(UNVERIFIED_CLAUDE)
-            return provider  # without a command Hermes names the install step itself
+            return provider
         if provider not in ("openai-codex", "openrouter", "custom") and (
             not config or config.auth_type != "api_key" or config.id == "copilot" or declined(config.id)
         ):

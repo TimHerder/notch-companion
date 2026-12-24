@@ -480,10 +480,17 @@ The Claude plugin (`claude-subscription-directsdk-experimental`) runs the user's
 own Claude Code for each request. Claude Code stays the owner of its login: it
 reads, renews and saves it, and the sandbox lets only a program signed as
 `com.anthropic.claude-code` write `~/.claude/.credentials.json` and
-`~/.claude.json`. The guard starts nothing unless `codesign` verifies Anthropic's
-signature on the program Hermes would launch, sets `DISABLE_AUTOUPDATER` so the
-plugin never runs `claude update`, and keeps logins the user named in Hermes's
-credential pool (never one with a refresh grant). As in Hermes itself, the
+`~/.claude.json`. The plugin probes `claude` when it is imported and when it
+lists models, so its program is verified first: before any plugin loads, and
+after every profile reload, the guard pins the plugin's own command setting in
+this process to a Claude Code whose Anthropic signature `codesign` verifies (the
+user's configured one, else `claude` on the path), or to `/usr/bin/false` when
+there is none; Hermes's separate plugin host inherits it. In this process every
+direct start of `claude` is checked again, by file identity, so a replaced or
+updated program is verified before it runs. The same step forces
+`DISABLE_AUTOUPDATER`, so the plugin never runs `claude update` whatever the
+profile's `.env` says. Neither changes the profile. Logins the user named in
+Hermes's credential pool are kept (never one with a refresh grant). As in Hermes itself, the
 plugin's loopback relay passes each request's `Authorization` header through the
 Hermes process; the companion neither reads nor stores it. Hermes 0.23
 builds move Copilot and similar logins into provider plugins. A plugin that
@@ -906,7 +913,7 @@ OpenCode 1.x). Reopening reuses a live token. **Cross-agent delegation** in Sett
 
 | Tool | Behavior |
 | --- | --- |
-| `orchestrator_capabilities {search?}` | Caller's runtime, model and mode (`runtimeMode`/`interactionMode`); every ready harness plus the caller's, with up to 12 models (50 with `search`), efforts, `runtimeModes`, `canRunChildTask` and constraints; `maxBatchThreads: 20`. Catalogs load as explicit model requests. |
+| `orchestrator_capabilities {search?}` | Caller's runtime, model and mode (`runtimeMode`/`interactionMode`); every ready harness plus the caller's, with up to 12 models (50 with `search`; where a harness lists several providers each ID is `provider:model`, since they can share names, and `delegate_task` refuses a bare name that several offer), efforts, `runtimeModes`, `canRunChildTask` and constraints; `maxBatchThreads: 20`. Catalogs load as explicit model requests. |
 | `delegate_task` | `{task ≤120,000, target{runtime, model?, options{effort}?}, title?, role?, isolation: shared\|worktree, mode: async\|wait, timeoutMs?, clientRequestId? ≤256, runtimeMode?, interactionMode?}` → `{taskId, childSessionId, runtime, model, title, status, workState, summary, hasPendingQuestion, pendingApproval, waitTimedOut, next?}`. `parent_not_active` unless the caller's turn is live. |
 | `task_status {taskId}` | Same shape, caller's tasks only (`task_not_found`). A settled result read here is acknowledged and will not wake. |
 | `task_cancel {taskId}` | Stops the child's subtree depth-first, drops its wake and agents' queued messages, and pauses the user's own. |

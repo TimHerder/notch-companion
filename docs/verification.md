@@ -115,7 +115,7 @@ private development hasn't been re-run against this source snapshot. Known limit
   `persistent` effort was seen refused on an unflagged model; no flagged model
   was tried.
 - Hermes's Claude subscription plugin 0.5.10 (2026-12-24, Hermes 1.0.8, Claude
-  Code 2.1.358): one short live prompt on Haiku answered through the protected
+  Code 2.1.358): a short live prompt on Haiku answered twice through the protected
   frontend in a throwaway Hermes home, with the Mac's own Claude Code login,
   which stayed signed in. The user's own profile connected and listed its three
   usable providers with its protected files unchanged, without a prompt.

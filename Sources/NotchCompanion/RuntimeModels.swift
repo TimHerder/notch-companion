@@ -70,6 +70,15 @@ struct RuntimeModelCatalog: Equatable {
     }
     var listsSeveralProviders: Bool { models.contains { $0.provider != models[0].provider } }
 
+    /// How an agent names a model when it delegates: with its provider where the catalog has several, since they can share names.
+    func delegationName(_ choice: RuntimeModelChoice) -> String { listsSeveralProviders ? choice.id : choice.model }
+
+    /// The models a delegating agent can mean by a name; more than one when it left out a provider it needed to name.
+    func models(named name: String) -> [RuntimeModelOption] {
+        if let exact = models.first(where: { $0.id == name }) { return [exact] }
+        return models.filter { $0.choice.model == name }
+    }
+
     func option(for choice: RuntimeModelChoice) -> RuntimeModelOption? {
         if let exact = models.first(where: { $0.choice.id == choice.id }) { return exact }
         let matching = models.filter { $0.choice.model == choice.model && ($0.choice.provider == nil || choice.provider == nil) }

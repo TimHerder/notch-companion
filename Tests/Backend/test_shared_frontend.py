@@ -139,14 +139,19 @@ class SharedFrontendTests(unittest.TestCase):
         profile = Path("/tmp/hermes-profile").resolve()
         def native_loader(**kwargs):
             os.environ["HERMES_DASHBOARD_SESSION_TOKEN"] = "saved-dashboard-token"
+            os.environ["DISABLE_AUTOUPDATER"] = "0"
             return [profile / ".env"]
+        def pin():
+            os.environ["DISABLE_AUTOUPDATER"] = "1"
         loader.load_hermes_dotenv = native_loader
         with patch.dict(sys.modules, {"hermes_cli": package, "hermes_cli.env_loader": loader}), patch.dict(os.environ, {
             "HERMES_HOME": str(profile), "HERMES_DASHBOARD_SESSION_TOKEN": "process-only-token"}, clear=True):
-            frontend.load_profile_environment(Path("/tmp/source"), profile)
+            frontend.load_profile_environment(Path("/tmp/source"), profile, pin)
             self.assertEqual(os.environ["HERMES_DASHBOARD_SESSION_TOKEN"], "process-only-token")
+            self.assertEqual(os.environ["DISABLE_AUTOUPDATER"], "1", "A saved setting never outlives the load")
             loader.load_hermes_dotenv(project_env=Path("/tmp/source/.env"))
             self.assertEqual(os.environ["HERMES_DASHBOARD_SESSION_TOKEN"], "process-only-token")
+            self.assertEqual(os.environ["DISABLE_AUTOUPDATER"], "1", "Nor a reload")
             with self.assertRaisesRegex(RuntimeError, "different profile"):
                 loader.load_hermes_dotenv(hermes_home=Path("/tmp/other-profile"))
 

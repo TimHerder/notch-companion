@@ -69,8 +69,8 @@ def validate_profile_environment(profile):
     os.environ["HERMES_HOME"] = str(profile)
 
 
-def load_profile_environment(source, profile):
-    """Keep native provider settings and process-owned transport auth on reload."""
+def load_profile_environment(source, profile, pin):
+    """Keep native provider settings and process-owned transport auth on reload; `pin` sets what a profile may not change."""
     from hermes_cli import env_loader
     original = env_loader.load_hermes_dotenv
     session_token = os.environ["HERMES_DASHBOARD_SESSION_TOKEN"]
@@ -80,6 +80,7 @@ def load_profile_environment(source, profile):
         if requested and Path(requested).resolve() != profile:
             raise FrontendConfigurationError("The shared Hermes frontend cannot load a different profile's environment.")
         result = original(*args, **kwargs)
+        pin()
         validate_profile_environment(profile)
         # main.py and hot reload call this again. A saved dashboard token must
         # never replace the parent's private process-only credential.
@@ -396,7 +397,7 @@ def main():
             raise FrontendConfigurationError("The installed Hermes authentication interfaces are incompatible with this companion version. Update Hermes or the companion, then reconnect.") from None
         # Match native startup: profile .env wins over stale shell exports;
         # project .env is only its normal fallback. No credentials are copied.
-        load_profile_environment(source, profile)
+        load_profile_environment(source, profile, guard.pin_claude_code)
         from hermes_cli.dashboard_auth.prefix import resolve_public_url
         validate_public_dashboard(resolve_public_url())
         arguments = frontend_arguments(profile)

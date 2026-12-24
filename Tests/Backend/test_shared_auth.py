@@ -6,6 +6,7 @@ launches, and checks that its config, .env and auth.json stayed byte-identical.
 No real user store, installed .env, or account-backed model call is used.
 """
 import base64
+import functools
 import importlib.util
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 RESOURCES = Path(__file__).resolve().parents[2] / "Sources/NotchCompanion/Resources"
 SOURCE = Path(os.environ.get("NOTCH_HERMES_INSTALL", Path.home() / ".hermes/hermes-agent"))
@@ -166,7 +168,7 @@ try:
         signed(True)
         runtime = resolve(requested=guard.CLAUDE_CODE)
         assert runtime["provider"] == guard.CLAUDE_CODE and runtime["command"] == str(command), "Wrong launch"
-        assert checked and set(checked) == {os.path.realpath(command)}, "The program that starts was not checked"
+        assert checked and set(checked) == {str(command)}, "The program that starts was not checked"
         assert os.environ["DISABLE_AUTOUPDATER"] == "1"
         # A login the user named in Hermes is the one that runs.
         assert runtime["api_key"] == auth.resolve_external_process_provider_credentials(guard.CLAUDE_CODE)["api_key"] == "claude-config-dir:/offline/work"
@@ -174,7 +176,7 @@ try:
             == [True, True, True, False, False, False, False]
         signed(False)
         assert not resolve.runs(guard.CLAUDE_CODE)
-        for name, text in ((guard.CLAUDE_CODE, "could not verify the Claude Code"), ("another-agent-cli", "not supported")):
+        for name, text in ((guard.CLAUDE_CODE, "no Claude Code signed by Anthropic"), ("another-agent-cli", "not supported")):
             for callback in (lambda: resolve(requested=name), lambda: auth.resolve_external_process_provider_credentials(name)):
                 try:
                     callback()
@@ -219,6 +221,79 @@ def jwt(expiry):
     return "fake." + payload + ".signature"
 
 
+class ClaudeCodeIdentityTests(unittest.TestCase):
+    """Needs no installed Hermes."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("shared_auth", RESOURCES / "hermes_shared_auth.py")
+        self.guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.guard)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name).resolve()
+
+    def program(self, name, text="one"):
+        path = self.home / name
+        path.write_text(f"#!/bin/sh\necho {text}\n")
+        path.chmod(0o755)
+        return path
+
+    def test_only_anthropics_signature_counts(self):
+        self.assertFalse(self.guard._is_claude_code("/bin/cp"))
+        self.assertFalse(self.guard._is_claude_code("/missing/claude"))
+
+    def test_a_replaced_program_is_verified_again(self):
+        checked = []
+        def signed(identity):
+            checked.append(identity)
+            return "one" in Path(identity[0]).read_text()
+        self.guard._signed_by_anthropic = functools.lru_cache(maxsize=None)(signed)
+        claude = self.program("claude")
+        self.assertTrue(self.guard._is_claude_code(claude) and self.guard._is_claude_code(claude))
+        self.assertEqual(len(checked), 1, "An unchanged file is verified once")
+        claude.write_text("#!/bin/sh\necho two\n")
+        self.assertFalse(self.guard._is_claude_code(claude), "In place")
+        claude.unlink()
+        self.program("claude")
+        self.assertTrue(self.guard._is_claude_code(claude))
+        other = self.program("other", "two")
+        claude.unlink()
+        claude.symlink_to(other)
+        self.assertFalse(self.guard._is_claude_code(claude), "Through its link")
+
+    def test_updates_stay_off_and_only_a_verified_command_is_pinned(self):
+        self.guard._signed_by_anthropic = lambda identity: "one" in Path(identity[0]).read_text()
+        self.program("claude")
+        chosen, unsigned = self.program("chosen"), self.program("unsigned", "two")
+        path = {"PATH": str(self.home)}
+        for environment, command in (({}, "claude"), ({"DISABLE_AUTOUPDATER": "0"}, "claude"), ({self.guard.CLAUDE_COMMAND: str(chosen)}, "chosen"),
+                                     ({self.guard.CLAUDE_COMMAND: str(unsigned)}, "claude"), ({self.guard.CLAUDE_COMMAND: "/missing"}, "claude")):
+            with self.subTest(environment=environment), patch.dict(os.environ, {**path, **environment}, clear=True):
+                self.guard.pin_claude_code()
+                self.assertEqual(os.environ["DISABLE_AUTOUPDATER"], "1")
+                self.assertEqual(os.environ[self.guard.CLAUDE_COMMAND], str(self.home / command))
+        with patch.dict(os.environ, {"PATH": "/nowhere"}, clear=True):
+            self.guard.pin_claude_code()
+            self.assertEqual(os.environ[self.guard.CLAUDE_COMMAND], "/usr/bin/false")
+
+    def test_every_direct_start_of_claude_is_verified(self):
+        self.guard._signed_by_anthropic = lambda identity: "one" in Path(identity[0]).read_text()
+        claude, other = self.program("claude"), self.program("other", "two")
+        native = subprocess.Popen.__init__
+        self.addCleanup(setattr, subprocess.Popen, "__init__", native)
+        self.guard._guard_claude_launches()
+        self.guard._guard_claude_launches()  # once only
+        def output(*command, **options):
+            return subprocess.run(command, capture_output=True, text=True, **options).stdout.strip()
+        self.assertEqual(output(str(claude)), "one")
+        self.assertEqual(output("claude", env={"PATH": str(self.home) + ":/bin"}), "one")
+        self.assertEqual(output(str(other)), "two", "Other programs are not this guard's concern")
+        claude.write_text("#!/bin/sh\necho two\n")
+        for command, options in (((str(claude),), {}), (("claude", "--version"), {"env": {"PATH": str(self.home) + ":/bin"}}), (("x",), {"executable": str(claude)})):
+            with self.subTest(command=command), self.assertRaisesRegex(PermissionError, "signed by Anthropic"):
+                output(*command, **options)
+
+
 @unittest.skipIf(os.environ.get("NOTCH_SKIP_HERMES_TESTS") == "1", "Installed Hermes resolver checks are excluded from portable offline checks")
 @unittest.skipUnless((SOURCE / "hermes_cli/runtime_provider.py").is_file(), "Requires installed Hermes native resolver")
 class SharedAuthTests(unittest.TestCase):
@@ -236,7 +311,7 @@ class SharedAuthTests(unittest.TestCase):
             environment = {"HOME": str(root), "HERMES_HOME": str(home), "PATH": os.defpath,
                            "PYTHONPATH": os.pathsep.join((str(SOURCE), str(RESOURCES))),
                            "PYTHONDONTWRITEBYTECODE": "1", "NOTCH_TEST_CASE": json.dumps(case)}
-            result = subprocess.run([sys.executable, "-B", "-c", CHILD], cwd=home, env=environment, capture_output=True, text=True, timeout=25)
+            result = subprocess.run([sys.executable, "-B", "-c", CHILD], cwd=home, env=environment, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, "Offline native auth fixture failed: " + result.stderr[-2000:])
             for path, value in files.items():
                 if operation != "codex_reread" or path.name != "auth.json":
@@ -373,12 +448,65 @@ class SharedAuthTests(unittest.TestCase):
             self.skipTest("This Hermes has no provider plugins")
         self.assertTrue(result["ok"])
 
-    def test_only_anthropics_signature_counts_as_claude_code(self):
-        spec = importlib.util.spec_from_file_location("shared_auth", RESOURCES / "hermes_shared_auth.py")
-        guard = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(guard)
-        self.assertFalse(guard._is_claude_code("/bin/cp"))
-        self.assertFalse(guard._is_claude_code("/missing/claude"))
+    def test_claude_plugin_starts_nothing_before_it_is_verified(self):
+        """Hermes's real discovery loads a plugin that probes `claude` on import and in its catalog, as the official one does."""
+        name = "claude-subscription-directsdk-experimental"
+        plugin = """
+import os, shutil, subprocess
+from providers import register_provider
+from providers.base import ProviderProfile
+def probe(when):
+    command = os.environ.get("CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND") or "claude"
+    for program in (command, "claude", shutil.which("claude")):
+        try: subprocess.run([program, when], capture_output=True, timeout=10)
+        except OSError: pass
+probe("import")
+class Profile(ProviderProfile):
+    def fetch_models(self, **_): probe("discover"); return ["fixture-model"]
+register_provider(Profile(name="%s", auth_type="external_process", api_mode="chat_completions", base_url="process://fixture",
+    process_command="claude", process_command_env_vars=("CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND",), fallback_models=("fixture-model",)))
+""" % name
+        child = """
+import json, os, sys
+import hermes_shared_auth as guard
+if sys.argv[1] == "signed": guard._signed_by_anthropic = lambda identity: True
+resolve = guard.install_authentication_guard()
+from hermes_cli import inventory
+from hermes_cli.config import load_config_readonly
+import providers
+profile = providers.get_provider_profile(guard.CLAUDE_CODE)
+assert profile is not None, "The fixture plugin was not discovered"
+profile.fetch_models()
+context = inventory.load_picker_context()
+for refresh in (False, True): inventory.build_model_options_payload(context, explicit_only=True, refresh=refresh)
+print(json.dumps({"runs": resolve.runs(guard.CLAUDE_CODE), "command": os.environ[guard.CLAUDE_COMMAND]}))
+"""
+        for signed in (False, True):
+            with self.subTest(signed=signed), tempfile.TemporaryDirectory() as directory:
+                home = Path(directory).resolve()
+                folder, tools, started = home / "plugins" / name, home / "bin", home / "started"
+                folder.mkdir(parents=True)
+                tools.mkdir()
+                (folder / "plugin.yaml").write_text(f"name: {name}\nkind: model-provider\nversion: 0.0.1\n")
+                (folder / "__init__.py").write_text(plugin)
+                (home / "config.yaml").write_text(json.dumps({"model": {"provider": "openrouter", "default": "test-model"}, "plugins": {"enabled": [name]}}))
+                (home / ".env").write_text("OPENROUTER_API_KEY=sk-or-v1-offline-fixture\n")
+                (tools / "claude").write_text(f"#!/bin/sh\necho \"$1\" >> '{started}'\n")
+                (tools / "claude").chmod(0o755)
+                result = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", sys.executable, "-B", "-c", child,
+                    "signed" if signed else "unsigned"], cwd=home, capture_output=True, text=True, timeout=60,
+                    env={"HOME": str(home), "HERMES_HOME": str(home), "PATH": f"{tools}:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                         "PYTHONPATH": os.pathsep.join((str(SOURCE), str(RESOURCES))), "HERMES_DISABLE_LAZY_INSTALLS": "1"})
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+                report = json.loads(result.stdout.strip().splitlines()[-1])
+                ran = started.read_text().split() if started.exists() else []
+                if signed:  # the fixture does probe, so its silence below means something
+                    self.assertEqual({*ran}, {"import", "discover"})
+                    self.assertEqual(report, {"runs": True, "command": str(tools / "claude")})
+                else:
+                    self.assertEqual(ran, [], "An unverified program was started")
+                    self.assertEqual(report, {"runs": False, "command": "/usr/bin/false"})
+
 
     def test_api_key_pool_rotates_after_401_without_writing_owner_store(self):
         rows = [{"id": name, "auth_type": "api_key", "source": "manual", "access_token": "offline-key-" + name} for name in ("first", "second")]
