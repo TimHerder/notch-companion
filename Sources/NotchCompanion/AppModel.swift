@@ -389,6 +389,11 @@ final class AppModel: ObservableObject {
         }
         return projects
     }
+    /// The session at a place in Your sessions, counted from 1: what ⌘1 to ⌘9 open.
+    func listedSession(_ number: Int) -> CompanionSession? {
+        let listed = visibleProjects.flatMap(\.sessions)
+        return listed.indices.contains(number - 1) ? listed[number - 1] : nil
+    }
     var draft: String {
         get { current?.draft ?? "" }
         set { mutateCurrent { $0.draft = newValue }; scheduleSave() }

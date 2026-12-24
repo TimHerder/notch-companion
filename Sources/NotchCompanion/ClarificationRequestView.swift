@@ -237,7 +237,11 @@ private struct RequestAnswerForm: View {
             if request.kind == .clarification {
                 if !request.choices.isEmpty {
                     chooseHint(request.multiSelect ? "Choose all that apply" : "Choose one answer")
-                    ForEach(request.choices, id: \.self) { choice in choiceControl(choice) }
+                    ForEach(Array(request.choices.enumerated()), id: \.element) { index, choice in
+                        // Digits choose while no text field has the keyboard; Return replies.
+                        if index < 9 { choiceControl(choice).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: []) }
+                        else { choiceControl(choice) }
+                    }
                     if request.allowsFreeText {
                         Toggle(request.multiSelect ? "Add another answer" : "Write another answer", isOn: $draft.usesFreeText)
                             .toggleStyle(NotchCheckboxStyle()).font(.system(size: 13))
@@ -287,6 +291,7 @@ private struct RequestAnswerForm: View {
                     Button(isSubmitting ? "Sending reply…" : "Reply") { respond(answer) }
                         .buttonStyle(NotchPillButtonStyle(prominent: true))
                         .disabled(answer.isEmpty)
+                        .keyboardShortcut(.defaultAction)
                 }
             }
         case .tahoe:
@@ -302,6 +307,7 @@ private struct RequestAnswerForm: View {
                     Button(isSubmitting ? "Sending reply…" : "Reply") { respond(answer) }
                         .buttonStyle(NotchPillButtonStyle(prominent: true))
                         .disabled(answer.isEmpty)
+                        .keyboardShortcut(.defaultAction)
                     Text("Your choice is sent when you reply.").font(.system(size: 11.5)).foregroundStyle(CompanionStyle.secondary)
                 }
                 if isSubmitting { ProgressView().controlSize(.mini).accessibilityLabel("Sending response") }
@@ -318,6 +324,7 @@ private struct RequestAnswerForm: View {
                     Button(isSubmitting ? "Sending reply…" : "Reply") { respond(answer) }
                         .buttonStyle(NotchPillButtonStyle(prominent: true))
                         .disabled(answer.isEmpty)
+                        .keyboardShortcut(.defaultAction)
                     Text("Your choice is sent when you reply.").font(.system(size: 11.5)).foregroundStyle(CompanionStyle.secondary)
                 }
                 if isSubmitting { ProgressView().controlSize(.mini).accessibilityLabel("Sending response") }

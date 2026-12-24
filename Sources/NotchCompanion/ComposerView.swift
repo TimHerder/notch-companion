@@ -311,7 +311,7 @@ struct ComposerView: View {
             if takesDraftWhileBusy {
                 Button { Task { await model.interrupt() } } label: { Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)) }
                     .buttonStyle(NotchIconButtonStyle(size: 28))
-                    .help("Stop this session; keep your draft").accessibilityLabel("Stop this session")
+                    .help("Stop this session; keep your draft · ⌘.").accessibilityLabel("Stop this session")
             }
             if model.showDictation && Dictation.isAvailable {
                 DictationButton(model: model, dictation: model.dictation, fromNotch: isCompact)
@@ -406,7 +406,7 @@ struct ComposerView: View {
         }
         .buttonStyle(NotchIconButtonStyle(size: 28, prominent: true))
         .disabled(!busy && !canSend)
-        .help(stops ? "Stop this session; keep your draft"
+        .help(stops ? "Stop this session; keep your draft · ⌘."
               : draftKey ? (steers ? "Steer message · Return" : "Queue message · Command-Return")
               : checksLastSend ? "Check the last send in \(runtimeTitle) history" : "Send · Return or Command-Return")
         .accessibilityLabel(stops ? "Stop this session" : draftKey ? (model.current?.busySendLabel ?? "Queue message")

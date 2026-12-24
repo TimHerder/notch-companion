@@ -206,6 +206,57 @@ import XCTest
         XCTAssertNil(SessionHistory.restoringSegment([], into: earlier), "An empty new session keeps what was saved")
     }
 
+    // MARK: Continue
+
+    private func ended(_ status: String) -> String {
+        started()
+        model.sessions[0].runtimeID = "live-old"
+        model.sessions[0].messages.append(ChatMessage(id: "u2", role: "user", text: "Keep going", turnID: "u2"))
+        model.sessions[0].state = .working
+        model.sessions[0].parentTurnComplete = false
+        model.receive("message.start", payload: ["session_id": "live-old", "role": "assistant"])
+        model.receive("message.complete", payload: ["session_id": "live-old", "text": "Half way", "status": status])
+        return model.sessions[0].id
+    }
+
+    func testAStoppedOrFailedTurnContinuesWithOneMessageAndKeepsTheDraft() async throws {
+        for status in ["interrupted", "error"] {
+            transport.calls = []
+            let id = ended(status)
+            model.draft = "My next idea"
+            XCTAssertTrue(model.canContinueTurn(id, turn: "u2"), status)
+            XCTAssertFalse(model.canContinueTurn(id, turn: "u1"), "Only the latest turn")
+            model.continueTurn(id, turn: "u2")
+            XCTAssertFalse(model.canContinueTurn(id, turn: "u2"), "One at a time")
+            model.continueTurn(id, turn: "u2")
+            for _ in 0..<200 where transport.methods("prompt.submit").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(transport.methods("prompt.submit").compactMap { $0["text"] as? String }, [QueuedSend.resumeText], status)
+            XCTAssertEqual(model.current?.draft, "My next idea")
+            XCTAssertEqual(model.current?.messages.last { $0.role == "user" }?.text, QueuedSend.resumeText)
+        }
+    }
+
+    func testContinueIsNotOfferedWhereSomethingElseMovesTheSessionOn() {
+        let id = ended("interrupted")
+        let index = model.sessions.firstIndex { $0.id == id }!, stopped = model.sessions[index]
+        for (reason, change) in [
+            ("a finished turn", { $0.turnOutcome["u2"] = .finished }),
+            ("running work", { $0.state = .working }),
+            ("an unconfirmed send", { $0.pendingSubmission = PendingSubmission(id: "p", draft: "Sent?", userTurnCount: 1, attachmentIDs: []) }),
+            ("a queued message", { $0.queuedSends = [QueuedSend(id: "q", text: "Later", paused: true)] }),
+            ("a goal, which has its own Resume", { $0.goal = SessionGoal(objective: "All green", cap: 5, limit: 5) }),
+            ("the old private Hermes", { $0.isLegacyPrivate = true }),
+        ] as [(String, (inout CompanionSession) -> Void)] {
+            change(&model.sessions[index])
+            XCTAssertFalse(model.canContinueTurn(id, turn: "u2"), reason)
+            model.sessions[index] = stopped
+        }
+        XCTAssertTrue(model.canContinueTurn(id, turn: "u2"))
+        _ = limitStopped()
+        XCTAssertFalse(model.canContinueTurn(model.sessions[0].id, turn: "u2"), "A known reset offers Resume at reset instead")
+    }
+
     // MARK: Resume at reset
 
     private func limitStopped(reached: Bool = true) -> Date {

@@ -301,8 +301,9 @@ field (`compact-`/`full-approval-reason`).
 (`session-ops-bubble`, `-compacting`, `-start-fresh-only` for a harness without
 Compact), a transcript with an unfolded Context compacted summary
 (`compact-context-compacted`), a New session row above a limit-stopped turn with
-Resume at reset (`compact-`/`full-limit-reached`) and the scheduled resume above
-the composer (`compact-`/`full-resume-scheduled`).
+Resume at reset (`compact-`/`full-limit-reached`), the scheduled resume above
+the composer (`compact-`/`full-resume-scheduled`) and a stopped turn with
+Continue (`compact-`/`full-turn-stopped`).
 `--goals-only` renders the Goal overlay without a goal (`goal-overlay-new`),
 active (`goal-overlay-active`) and paused at its cap (`goal-overlay-cap`), a
 goal turn working with its footer line (`compact-`/`full-goal-working`) and the

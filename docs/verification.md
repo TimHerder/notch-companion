@@ -237,6 +237,12 @@ private development hasn't been re-run against this source snapshot. Known limit
   designs (`--completion-only`). No live native prompt has sent a listed
   command to any harness, no physical input method or VoiceOver has been
   tried, and which ACP agents send `available_commands_update` is unverified.
+- Continue and the panel's keys (2026-12-24): when Continue is offered, its one
+  message and the untouched draft, the order ⌘1 to ⌘9 follow, and digits and
+  Return in a question (choosing, several choices, typing into a field, never
+  answering a permission request) are covered by offline tests, the last ones
+  with key events sent to a real window. Not yet checked: the Session menu's
+  keys through the physical notch, and Continue against a live harness.
 - Worktree sessions and worktree cleanup: creating a session's worktree from
   a local base branch, a refused creation keeping the draft, cleanup keeping
   uncommitted work and unmerged branches, a delegated child following its

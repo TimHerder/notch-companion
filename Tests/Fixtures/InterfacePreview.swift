@@ -738,6 +738,11 @@ import ImageIO
         model.sessions[0].queuedSends = [QueuedSend(id: "resume", text: QueuedSend.resumeText, notBefore: reset, resumesTurnID: "u3")]
         try render(UnifiedNotchView(model: model), size: compact, name: "compact-resume-scheduled", output: output)
         try render(FullSessionView(model: model), size: full, name: "full-resume-scheduled", output: output)
+        model.sessions[0].queuedSends = []
+        model.sessions[0].limitResets = [:]
+        model.sessions[0].turnOutcome["u3"] = .interrupted
+        try render(UnifiedNotchView(model: model), size: compact, name: "compact-turn-stopped", output: output)
+        try render(FullSessionView(model: model), size: full, name: "full-turn-stopped", output: output)
     }
 
     /// Goals: the Goal overlay new, active and paused at its cap; a goal turn working with

@@ -175,11 +175,13 @@ struct QuietIconButton: View {
     var label: String
     var size: CGFloat = 28
     var filled = false
+    /// Its keys, for the tooltip.
+    var keys: String? = nil
     var action: () -> Void
     var body: some View {
         Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(NotchIconButtonStyle(size: size, filled: filled))
-            .help(label).accessibilityLabel(label)
+            .help(keys.map { "\(label) · \($0)" } ?? label).accessibilityLabel(label)
     }
 }
 
@@ -249,7 +251,7 @@ struct NotchHeaderView: View {
                 } else {
                     Spacer(minLength: 0)
                     if model.page == .sessions { MarkAllAsReadButton(model: model, size: Self.control, filled: true) }
-                    QuietIconButton(symbol: "plus", label: "New session", size: Self.control, filled: true) {
+                    QuietIconButton(symbol: "plus", label: "New session", size: Self.control, filled: true, keys: "⌘N") {
                         Task { await model.newSession() }
                     }
                     settingsButton
@@ -1619,7 +1621,7 @@ struct FullSessionView: View {
                 Spacer(minLength: 0)
                 MarkAllAsReadButton(model: model)
                 QuietIconButton(symbol: "folder.badge.plus", label: "New project") { model.addProject(showPanel: false) }
-                QuietIconButton(symbol: "plus", label: "New session") { Task { await model.newSession(showPanel: false) } }
+                QuietIconButton(symbol: "plus", label: "New session", keys: "⌘N") { Task { await model.newSession(showPanel: false) } }
             }
             SessionBrowserView(model: model, compact: false)
             VStack(spacing: 2) {
