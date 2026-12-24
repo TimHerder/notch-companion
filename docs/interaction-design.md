@@ -665,7 +665,9 @@ drop opens its session).
   limit-stopped turn's reset reads, which follows the day and the time zone.
 - Input and approval requests never rotate out with ordinary activity rows.
 - Scrolling up stops following new content until the user returns with
-  **Jump to latest** or scrolls to the end.
+  **Jump to latest** or scrolls to the end. It stops at once, also while text
+  streams. Layout never stops it: new rows being measured, tool rows arriving
+  and finished groups folding keep a running conversation at its end.
 - Each session has its own scroll view, opened at its end (a bottom initial
   offset). Reusing one across sessions, or scrolling a new one down from the
   top, can blank a lazy transcript whose unfolded turns are taller than the view.
