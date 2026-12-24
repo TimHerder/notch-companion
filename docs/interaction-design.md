@@ -1133,8 +1133,9 @@ identify selection.
   returns to the composer, so it leaves no turn to continue.
 - **Goals.** The first goal message is a card labelled **Goal** holding only the
   goal; each follow-up is a quiet rule line, **Continuing toward the goal**. What
-  the companion adds for the agent (its instructions, `GOAL COMPLETE`) is never
-  shown, copied or quoted. Goal messages never
+  the companion adds for the agent (its instructions, and `GOAL COMPLETE` in the
+  answer that completed the goal) is never shown, copied, quoted or found by a
+  search; the saved history keeps it. Goal messages never
   appear among the queued rows above the field. A goal continues after each
   finished turn until the answer ends with `GOAL COMPLETE` (a Goal reached
   row), and pauses on Stop, a failed turn, a usage limit (Resume at reset may

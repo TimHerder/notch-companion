@@ -361,8 +361,7 @@ final class AppModel: ObservableObject {
             case .archived: matchesFilter = session.isArchived || isAutoArchived(session, now: now)
             case .snoozed: matchesFilter = session.snoozedUntil != nil
             }
-            return matchesFilter && (query.isEmpty || session.title.localizedCaseInsensitiveContains(query)
-                || session.messages.contains(where: { $0.text.localizedCaseInsensitiveContains(query) }))
+            return matchesFilter && (query.isEmpty || session.matches(query))
         }
     }
     /// Archived by hand or by the auto-archive setting: what the Archived chip lists.

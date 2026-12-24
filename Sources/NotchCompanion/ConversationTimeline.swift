@@ -101,8 +101,9 @@ enum ConversationTimeline {
         var blocks = [Block(boundary: nil)]
         // Steering rows and wakes share their turn's ID, so one ID can name several blocks.
         var owners: [String: [Int]] = [:]
+        let goalAnswers = session.goalAnswerIDs
         for original in session.messages {
-            if original.isSessionMarker { blocks.append(Block(boundary: nil, marker: original)); continue }
+            if original.isSessionMarker { blocks.append(Block(boundary: nil, marker: original.shown(completesGoal: false))); continue }
             guard SessionHistory.isVisibleConversation(original) else {
                 // Older saves may have mistaken a delegation envelope for a
                 // user turn. Preserve its identity as an alias to the preceding
@@ -113,7 +114,10 @@ enum ConversationTimeline {
                 }
                 continue
             }
-            let message = SessionHistory.projectedMessage(original)
+            let completesGoal = goalAnswers.contains(original.id)
+            let message = SessionHistory.projectedMessage(original).shown(completesGoal: completesGoal)
+            // An answer that was only the marker has nothing left to show above Goal reached.
+            if completesGoal, message.text.isEmpty { continue }
             if message.role == "user" {
                 blocks.append(Block(boundary: message))
                 owners[message.id, default: []].append(blocks.count - 1)

@@ -477,11 +477,11 @@ private struct TranscriptMessageView: View, Equatable {
         if quotes {
             entry
                 .contextMenu {
-                    Button("Quote in reply", systemImage: "text.quote") { quote?(message.shownText) }
+                    Button("Quote in reply", systemImage: "text.quote") { quote?(message.text) }
                     if forks { Button("Fork from here", systemImage: "arrow.triangle.branch") { fork?() }.disabled(forkBlocker != nil) }
                     Button("Copy message", systemImage: "doc.on.doc", action: copy)
                 }
-                .accessibilityAction(named: "Quote in reply") { quote?(message.shownText) }
+                .accessibilityAction(named: "Quote in reply") { quote?(message.text) }
                 .accessibilityActions {
                     if forks { Button("Fork from here") { if forkBlocker == nil { fork?() } } }
                 }
@@ -513,8 +513,8 @@ private struct TranscriptMessageView: View, Equatable {
     @ViewBuilder private var drawn: some View {
         if commentary && message.role == "assistant" {
             commentaryBody
-        } else if message.kind == ChatMessage.goal, message.shownText.isEmpty {
-            DisclosureLine(title: "Continuing toward the goal", expanded: nil, rule: true)
+        } else if message.kind == ChatMessage.goalFollowUp {
+            DisclosureLine(title: message.text, expanded: nil, rule: true)
                 .accessibilityElement(children: .combine)
         } else {
             switch PanelTheme.current {
@@ -559,7 +559,7 @@ private struct TranscriptMessageView: View, Equatable {
 
     /// Delivered files leave the text and appear as previews or cards.
     private var content: MessageContent {
-        message.role == "user" ? MessageContent(text: message.shownText, media: []) : MessageContent.parse(message.shownText)
+        message.role == "user" ? MessageContent(text: message.text, media: []) : MessageContent.parse(message.text)
     }
 
     @ViewBuilder private func messageBody(_ content: MessageContent, interpretsMarkdown: Bool, questionGap: CGFloat) -> some View {
@@ -583,7 +583,7 @@ private struct TranscriptMessageView: View, Equatable {
     }
 
     private var quoteButton: some View {
-        Button { quote?(message.shownText) } label: { Image(systemName: "text.quote").font(.system(size: 10)) }
+        Button { quote?(message.text) } label: { Image(systemName: "text.quote").font(.system(size: 10)) }
             .buttonStyle(NotchIconButtonStyle(size: 22))
             .help("Quote in reply").accessibilityLabel("Quote in reply")
     }
@@ -604,7 +604,7 @@ private struct TranscriptMessageView: View, Equatable {
 
     private func copy() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(message.shownText, forType: .string)
+        NSPasteboard.general.setString(message.text, forType: .string)
     }
 
     // MARK: Refined
@@ -971,7 +971,7 @@ private struct SessionMarkerRow: View {
         let summary = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if message.kind == ChatMessage.goalReached {
             // Its summary is the answer's last paragraph, right above.
-            DisclosureLine(title: "Goal reached", expanded: nil, symbol: ("checkmark.circle", CompanionStyle.color(.finished)), rule: true)
+            DisclosureLine(title: message.text, expanded: nil, symbol: ("checkmark.circle", CompanionStyle.color(.finished)), rule: true)
                 .accessibilityElement(children: .combine)
         } else if message.kind == ChatMessage.newSession {
             DisclosureLine(title: "New session", expanded: nil, symbol: ("plus.bubble", CompanionStyle.secondary), rule: true)
