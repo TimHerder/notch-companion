@@ -1129,6 +1129,10 @@ identify selection.
   a session reopened without complete native history (Claude Code, Pi) drops it
   with a notice rather than guess. A send that fails is not retried. Settings → **Continue after a
   usage limit** (off by default) schedules it for every limit-stopped turn.
+  The limit's own notice (Claude Code, Codex) leaves once a turn starts again in
+  the session it stopped, whether by a resume, **Continue** or a wake. It stays
+  when that send fails (a failed resume puts its reason there instead) and when
+  another session's turn starts.
 - **Continue.** The line of the latest turn that was stopped, failed or lost its
   connection offers **Continue**, which sends “Continue where you left off.” as
   one ordinary message and leaves the draft alone. Nothing sends it on its own.
