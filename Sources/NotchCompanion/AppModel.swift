@@ -172,7 +172,9 @@ final class AppModel: ObservableObject {
     @Published var modelCatalogs: [ModelCatalogKey: RuntimeModelCatalog] = [:]
     @Published private(set) var loadingModelCatalogs: Set<ModelCatalogKey> = []
     @Published private(set) var modelCatalogErrors: [ModelCatalogKey: String] = [:]
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? { didSet { if errorMessage != oldValue { limitNoticeSessionIDs = [] } } }
+    /// The sessions whose account limit stop `errorMessage` reports: one limit stops several with the same words.
+    private var limitNoticeSessionIDs: Set<String> = []
     @Published var page: PanelPage = .session { didSet { acknowledgeVisibleSession() } }
     @Published var requests: [PendingRequest] = [] { didSet { glanceCache = nil; liveCache = nil; moodCache = nil } }
     @Published var submitting = false
@@ -2488,8 +2490,11 @@ final class AppModel: ObservableObject {
         case "runtime.notice":
             errorMessage = EventValue.string(payload["message"])
             turnNotices[localID] = errorMessage
+            if payload["limit_reached"] as? Bool == true { limitNoticeSessionIDs.insert(localID) }
         case "message.start":
             turnNotices[localID] = nil
+            // This session works again, however its turn was sent; another one's notice stays.
+            if limitNoticeSessionIDs.remove(localID) != nil, currentID == localID || limitNoticeSessionIDs.isEmpty { errorMessage = nil }
             confirmSubmission(localID)
             unfinishedParents.insert(localID)
             sessions[index].parentTurnComplete = false
@@ -2616,6 +2621,7 @@ final class AppModel: ObservableObject {
             sessions[index].state = .failed
             endTurn(index)
             errorMessage = EventValue.string(payload["message"] ?? payload["error"])
+            if payload["limit_reached"] as? Bool == true { limitNoticeSessionIDs.insert(localID) }
             failure = errorMessage ?? ""
         default: break
         }
