@@ -275,10 +275,9 @@ Delegated children have none.
 | Antigravity CLI, OpenCode | None found (installed `agy` and OpenCode 2.0.30). | — |
 | Every other harness | None known. | — |
 
-Every harness therefore runs the **companion loop**, labelled “Goal (Notch
-Companion)” in help:
+Every harness therefore runs the **companion loop**:
 
-- Start goal queues one message (`ChatMessage.goal` kind, label **Goal**)
+- Start queues one message (`ChatMessage.goal` kind, label **Goal**)
   stating the definition of done and asking the agent, when it is fully met, to
   end its final answer with a short summary and a last line containing exactly
   `GOAL COMPLETE`. Every goal message is an ordinary `QueuedSend` delivered by
@@ -909,7 +908,7 @@ of its native subagents is `capability_denied`. Tokens expire after 24 hours
 unused unless the session is busy, and are revoked when the session's process is
 released (`session.disconnected`, route/app disconnect, deletion), its launch
 fails, or its installation reports it cannot host (`hosts_delegation: false`,
-OpenCode 1.x). Reopening reuses a live token. **Cross-agent delegation** in Settings
+OpenCode 1.x). Reopening reuses a live token. **Let agents work together** in Settings
 (default on) controls injection for new launches; while off, calls fail with
 `capability_denied`.
 
@@ -1071,7 +1070,7 @@ then says its children cannot delegate:
 
 ### Outside MCP clients
 
-Settings → **Outside MCP clients** (default off) lets MCP clients outside the
+Settings → **Let other apps use your sessions** (default off) lets MCP clients outside the
 app use the same server with a token the user creates in Settings. While off,
 no outside token is accepted and the port is OS-chosen as before; turning it
 off closes their open requests. While on, the server starts at launch on the
@@ -1081,7 +1080,7 @@ Settings flags a port that differs from the one the user last saw.
 Each token (32 random bytes, base64url) is shown once. Only its SHA-256 is
 kept, with its name, creation and last use (saved at most once a minute), in
 preferences; every saved hash is compared in constant time. Tokens survive
-restart, are independent of session tokens, and the Cross-agent delegation
+restart, are independent of session tokens, and the Let agents work together
 switch does not affect them. Revoking one deletes it and closes that client's
 open requests.
 

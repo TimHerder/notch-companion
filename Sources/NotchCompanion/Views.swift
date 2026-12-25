@@ -846,7 +846,9 @@ struct SettingsContent: View {
     @AppStorage(PanelTheme.key) private var panelTheme = PanelTheme.refined
     @AppStorage(Haptics.key) private var haptics = true
 
-    var body: some View {
+    var body: some View { page.settingsInfo() }
+
+    @ViewBuilder private var page: some View {
         if inNotch {
             switch PanelTheme.current {
             case .refined: ScrollView(.vertical) { rows.padding(.top, 8).padding(.bottom, 12) }.scrollEdgeFade()
@@ -862,12 +864,12 @@ struct SettingsContent: View {
         // The icon tiles are Tahoe's.
         VStack(alignment: .leading, spacing: PanelTheme.pick(18, 18, 14)) {
             SettingsGroup(PanelTheme.pick("Sessions", "Sessions", "Defaults")) {
-                SettingsRow("Default agent for new sessions", symbol: "sparkle", tint: .purple) {
+                SettingsRow("Default agent for new sessions", info: "The agent a new session starts with. You can still pick another one for each session.", symbol: "sparkle", tint: .purple) {
                     defaultAgentButton
                         .accessibilityLabel("Default agent for new sessions, \(model.defaultRuntime.title)")
                 }
-                SettingsRow("Default folder for new sessions", symbol: "folder.fill", tint: .blue, divider: true) { DefaultWorkspaceButton(model: model) }
-                SettingsRow("Archive read sessions after", symbol: "archivebox.fill", tint: .gray, divider: true) {
+                SettingsRow("Default folder for new sessions", info: "The folder a new session works in. You can still pick another one for each session.", symbol: "folder.fill", tint: .blue, divider: true) { DefaultWorkspaceButton(model: model) }
+                SettingsRow("Archive read sessions after", info: "Sessions you have read move to Archived after this long without activity. Nothing is deleted, and search still finds them.", symbol: "archivebox.fill", tint: .gray, divider: true) {
                     // The 252-point sidebar fits only the list's own age style (1h, 12h, 3d).
                     ViewThatFits(in: .horizontal) {
                         NotchSegmentedControl(label: "Archive read sessions after", options: SessionAutoArchive.allCases,
@@ -876,41 +878,34 @@ struct SettingsContent: View {
                                               title: { $0.interval.map(SessionDigest.compactAge) ?? $0.label },
                                               selection: $model.autoArchiveAfter, small: true, spoken: \.label)
                     }
-                        .help("Read, idle sessions move to Archived after this long without activity. Search and the Archived list still find them.")
                 }
-                SettingsRow("Remove worktrees", symbol: "arrow.triangle.branch", tint: .orange, divider: true) {
+                SettingsRow("Remove worktrees", info: "A worktree is a separate copy of your project that lets an agent work without touching your files. This tidies up the ones made here once their session is done. Uncommitted changes are always kept.", symbol: "arrow.triangle.branch", tint: .orange, divider: true) {
                     ViewThatFits(in: .horizontal) {
                         NotchSegmentedControl(label: "Remove worktrees", options: WorktreeCleanup.allCases,
                                               title: \.label, selection: $model.removeWorktrees, small: true)
                         NotchSegmentedControl(label: "Remove worktrees", options: WorktreeCleanup.allCases,
                                               title: \.shortLabel, selection: $model.removeWorktrees, small: true, spoken: \.label)
                     }
-                        .help("Removes worktrees Notch Companion created, once their session is idle. One with uncommitted changes is kept, and a branch is deleted only once merged.")
                 }
             }
             SettingsGroup("Composer") {
-                SettingsRow("Show model picker", symbol: "cube.fill", tint: .indigo) {
+                SettingsRow("Show model picker", info: "Adds the model's name under the message field. Click it to choose a model and reasoning effort for that conversation.", symbol: "cube.fill", tint: .indigo) {
                     Toggle("Show model picker", isOn: $model.showModelPicker).toggleStyle(NotchSwitchStyle())
-                        .help("Choose a model above the composer, separately for each conversation.")
                 }
-                SettingsRow("Show context usage", symbol: "gauge.with.dots.needle.50percent", tint: .teal, divider: true) {
+                SettingsRow("Show context usage", info: "Adds a small gauge under the message field that fills as the conversation uses up what the model can remember.", symbol: "gauge.with.dots.needle.50percent", tint: .teal, divider: true) {
                     Toggle("Show context usage", isOn: $model.showContextUsage).toggleStyle(NotchSwitchStyle())
-                        .help("Show the last reported token usage and context window above the composer.")
                 }
-                SettingsRow("Show SnapShot", symbol: "camera.viewfinder", tint: .gray, divider: true) {
+                SettingsRow("Show SnapShot", info: "Adds a camera button that attaches a picture of the window you were using. macOS asks for Screen Recording access the first time.", symbol: "camera.viewfinder", tint: .gray, divider: true) {
                     Toggle("Show SnapShot", isOn: $model.showSnapShot).toggleStyle(NotchSwitchStyle())
-                        .help("Add a composer button that attaches a picture of the window you were using when the notch opened. Needs Screen Recording permission on first use.")
                 }
                 if Dictation.isAvailable {
-                    SettingsRow("Show dictation", symbol: "mic.fill", tint: .red, divider: true) {
+                    SettingsRow("Show dictation", info: "Adds a microphone button that types what you say. Speech is turned into text on this Mac, and nothing is sent until you press Send.", symbol: "mic.fill", tint: .red, divider: true) {
                         Toggle("Show dictation", isOn: $model.showDictation).toggleStyle(NotchSwitchStyle())
-                            .help("Add a composer button that types what you say into the draft. Speech is transcribed on this Mac; nothing is sent until you press Send.")
                     }
                     if ParakeetModel.isSupported {
-                        SettingsRow("Dictation engine", symbol: "waveform", tint: .pink, divider: true) {
+                        SettingsRow("Dictation engine", info: "What turns your speech into text. macOS needs no extra download; Parakeet downloads \(ParakeetModel.downloadSize) once and knows more technical words. Both run on this Mac.", symbol: "waveform", tint: .pink, divider: true) {
                             NotchSegmentedControl(label: "Dictation engine", options: DictationEngine.allCases, title: \.label,
                                                   selection: Binding(get: { model.dictationEngine }, set: model.chooseDictationEngine), small: true)
-                            .help("macOS uses the system's dictation models. Parakeet downloads \(ParakeetModel.downloadSize) once and transcribes on this Mac.")
                         }
                         ParakeetSettingsView(model: model, parakeet: .shared)
                     }
@@ -918,71 +913,58 @@ struct SettingsContent: View {
                         SettingsRow("Dictation language", symbol: "globe", tint: .blue, divider: true) { DictationLanguageMenu(model: model) }
                     }
                 }
-                SettingsRow("Show usage", symbol: "chart.bar.fill", tint: .green, divider: true) {
+                SettingsRow("Show usage", info: "Adds a Usage page to Your sessions, with how much of your plan's limits is left and the tokens your sessions used.", symbol: "chart.bar.fill", tint: .green, divider: true) {
                     Toggle("Show usage", isOn: $model.showUsage).toggleStyle(NotchSwitchStyle())
-                        .help("Add a Usage page to Your sessions: account limits your harnesses report and tokens from sessions started here.")
                 }
-                SettingsRow("Show permission modes", symbol: "lock.shield.fill", tint: .orange, divider: true) {
+                SettingsRow("Show permission modes", info: "Adds a control under the message field for how much the agent may do without asking you, from asking every time to full access.", symbol: "lock.shield.fill", tint: .orange, divider: true) {
                     Toggle("Show permission modes", isOn: $model.showPermissionModes).toggleStyle(NotchSwitchStyle())
-                        .help("Choose how much the agent may do without asking, separately for each conversation. Harnesses without a native mapping keep their own settings.")
                 }
             }
             SettingsGroup("Work") {
-                SettingsRow("Cross-agent delegation", symbol: "arrow.triangle.branch", tint: .pink) {
-                    Toggle("Cross-agent delegation", isOn: $model.delegationEnabled).toggleStyle(NotchSwitchStyle())
-                        .help("Let sessions of any harness (OpenCode from 2.0) hand a task to another harness you set up here. The child appears in the parent's team. Applies to sessions opened from now on.")
+                SettingsRow("Let agents work together", info: "An agent can hand part of its work to another agent you set up here, such as Claude Code asking Codex for a review. The helper shows up inside the same session. Applies to sessions you open from now on.", symbol: "arrow.triangle.branch", tint: .pink) {
+                    Toggle("Let agents work together", isOn: $model.delegationEnabled).toggleStyle(NotchSwitchStyle())
                 }
-                SettingsRow("Resume automatically after limit resets", symbol: "clock.arrow.circlepath", tint: .purple, divider: true) {
-                    Toggle("Resume automatically after limit resets", isOn: $model.resumeAutomatically).toggleStyle(NotchSwitchStyle())
-                        .help("When a turn stops at an account limit with a known reset, send “\(QueuedSend.resumeText)” at the reset, unless you send something first. Codex and Claude Code report limits.")
+                SettingsRow("Continue after a usage limit", info: "When your plan's limit stops an agent, the app sends “\(QueuedSend.resumeText)” as soon as the limit resets, unless you write first. Works with Codex and Claude Code.", symbol: "clock.arrow.circlepath", tint: .purple, divider: true) {
+                    Toggle("Continue after a usage limit", isOn: $model.resumeAutomatically).toggleStyle(NotchSwitchStyle())
                 }
-                SettingsRow("Keep the Mac awake while agents work", symbol: "cup.and.saucer.fill", tint: .brown, divider: true) {
+                SettingsRow("Keep the Mac awake while agents work", info: "Stops the Mac from falling asleep while an agent is working, on battery too. The display can still turn off, and closing the lid still sleeps the Mac.", symbol: "cup.and.saucer.fill", tint: .brown, divider: true) {
                     Toggle("Keep the Mac awake while agents work", isOn: $model.keepAwake).toggleStyle(NotchSwitchStyle())
-                        .help("Hold off idle sleep during a turn, on battery too. The display still sleeps, a turn waiting for you does not count, and closing the lid still sleeps the Mac.")
                 }
-                SettingsRow("Outside MCP clients", symbol: "point.3.connected.trianglepath.dotted", tint: .purple, divider: true) {
-                    Toggle("Outside MCP clients", isOn: $model.outsideClientsEnabled).toggleStyle(NotchSwitchStyle())
-                        .help("Let MCP clients on this Mac read your sessions and send to them, with a token you create. Only on 127.0.0.1; never approvals.")
+                SettingsRow("Let other apps use your sessions", info: "Apps on this Mac, such as Claude Desktop or Cursor, can read your sessions and send messages to them. Each one needs a token you create. They can't approve anything for you.", symbol: "point.3.connected.trianglepath.dotted", tint: .purple, divider: true) {
+                    Toggle("Let other apps use your sessions", isOn: $model.outsideClientsEnabled).toggleStyle(NotchSwitchStyle())
                 }
                 if model.outsideClientsEnabled { OutsideClientsSettingsView(model: model) }
             }
             SettingsGroup("Notch") {
-                SettingsRow("Open on hover", symbol: "cursorarrow.rays", tint: .blue) {
+                SettingsRow("Open on hover", info: "Opens when the pointer rests on the notch. When this is off, click the notch instead.", symbol: "cursorarrow.rays", tint: .blue) {
                     Toggle("Open on hover", isOn: $model.openOnHover)
                         .toggleStyle(NotchSwitchStyle())
-                        .help("Preview the companion when hovering over the notch. When off, click to open.")
-                        .accessibilityHint("When off, click the notch to open the companion.")
                 }
-                SettingsRow("Hover preview", symbol: "rectangle.topthird.inset.filled", tint: .cyan, divider: true) {
+                SettingsRow("Hover preview", info: "What opens when the pointer rests on the notch: Glance is a small summary of recent sessions, Full panel is the whole conversation.", symbol: "rectangle.topthird.inset.filled", tint: .cyan, divider: true) {
                     NotchSegmentedControl(label: "Hover preview", options: HoverPreview.allCases,
                                           title: \.label, selection: $model.hoverPreview)
                         .disabled(!model.openOnHover)
                         .opacity(model.openOnHover ? 1 : 0.45)
-                        .help("Glance shows a small summary of recent sessions; Full panel opens the conversation.")
                 }
-                SettingsRow("Notch updates", symbol: "bell.badge.fill", tint: .red, divider: true) {
+                SettingsRow("Notch updates", info: "How the notch tells you about a session. Compact widens the notch for a moment; Popup opens a larger view you can reply from.", symbol: "bell.badge.fill", tint: .red, divider: true) {
                     NotchSegmentedControl(label: "Notch updates", options: NotchUpdateStyle.allCases,
                                           title: \.label, selection: $model.updateStyle)
-                        .help("Compact extends the notch to the right with an animated update. Popup opens a larger view with details and replies.")
                 }
-                SettingsRow("Companion", symbol: "eyes", tint: .gray, divider: true) {
+                SettingsRow("Companion", info: "Eyes keeps just the white eyes. Mascot adds a character to the popup and the open panel.", symbol: "eyes", tint: .gray, divider: true) {
                     NotchSegmentedControl(label: "Companion", options: CompanionAppearance.allCases,
                                           title: \.label, selection: $model.companionAppearance)
-                        .help("Eyes keeps just the white eyes. Mascot brings a character into the popup and open panel. Both rest as eyes beside the notch.")
                 }
                 if model.companionAppearance == .mascot {
-                    SettingsRow("Mascot", symbol: "pawprint.fill", tint: .brown, divider: true) {
+                    SettingsRow("Mascot", info: "Mote floats up through the edge, Fold unfolds from paper, and Soot climbs up and peeks over.", symbol: "pawprint.fill", tint: .brown, divider: true) {
                         NotchSegmentedControl(label: "Mascot", options: MascotCharacter.allCases,
                                               title: \.label, selection: $model.mascotCharacter)
-                            .help("Mote phases up through the edge, Fold unfolds from paper, Soot climbs up and peeks over it.")
                     }
                 }
-                SettingsRow("Notch body", symbol: "paintpalette.fill", tint: .orange, divider: true) {
+                SettingsRow("Notch body", info: "The material of the notch and the full window.", symbol: "paintpalette.fill", tint: .orange, divider: true) {
                     NotchSegmentedControl(label: "Notch body", options: NotchBodyStyle.allCases,
                                           title: \.label, selection: $bodyStyle)
-                        .help("Applies to the notch and the full-session window.")
                 }
-                SettingsRow("Panel design", symbol: "macwindow", tint: .blue, divider: true) {
+                SettingsRow("Panel design", info: "The look of the open panel. Refined is quiet, Tahoe follows macOS and your accent color, Instrument is black and white with orange for running work.", symbol: "macwindow", tint: .blue, divider: true) {
                     // Set the cached theme first so the rebuilt panel reads the new design.
                     let selection = Binding(get: { panelTheme }, set: { PanelTheme.current = $0; panelTheme = $0 })
                     // The full-session sidebar is too narrow for the regular size.
@@ -1000,9 +982,8 @@ struct SettingsContent: View {
                             }
                         }
                     }
-                        .help("Refined is the quiet default; Tahoe follows macOS and its accent color; Instrument is monochrome with an orange signal for live work.")
                 }
-                SettingsRow("Status effects", symbol: "sparkles", tint: .yellow, divider: true) {
+                SettingsRow("Status effects", info: "Lights the edge of the notch and names the session when it finishes, fails or needs you.", symbol: "sparkles", tint: .yellow, divider: true) {
                     HStack(spacing: 10) {
                         Button("Preview") { model.previewStatusEffect() }
                             .buttonStyle(NotchPillButtonStyle(small: true))
@@ -1011,16 +992,13 @@ struct SettingsContent: View {
                         Toggle("Status effects", isOn: $model.statusEffects)
                             .toggleStyle(NotchSwitchStyle())
                     }
-                    .help("Light the notch edge and briefly name a session when it finishes, fails, or needs you.")
                 }
-                SettingsRow("macOS notifications", symbol: "app.badge.fill", tint: .red, divider: true) { SystemNotificationsToggle(model: model) }
-                SettingsRow("Live activity", symbol: "timer", tint: .orange, divider: true) {
+                SettingsRow("macOS notifications", info: "Sends a normal macOS notification when a session finishes, fails or needs you.", symbol: "app.badge.fill", tint: .red, divider: true) { SystemNotificationsToggle(model: model) }
+                SettingsRow("Live activity", info: "Shows what the agent is doing right now, and for how long, beside the notch.", symbol: "timer", tint: .orange, divider: true) {
                     Toggle("Live activity", isOn: $model.liveActivityEnabled).toggleStyle(NotchSwitchStyle())
-                        .help("While an agent works or waits, show its current tool and running time beside the notch.")
                 }
-                SettingsRow("Pointer pull", symbol: "hand.point.up.left.fill", tint: .mint, divider: true) {
+                SettingsRow("Pointer pull", info: "The notch stretches a little toward the pointer as it comes near.", symbol: "hand.point.up.left.fill", tint: .mint, divider: true) {
                     Toggle("Pointer pull", isOn: $model.pointerPull).toggleStyle(NotchSwitchStyle())
-                        .help("The resting notch gently stretches toward the pointer as it comes near.")
                 }
                 SettingsRow("Sounds", symbol: "speaker.wave.2.fill", tint: .pink, divider: true) {
                     HStack(spacing: 12) {
@@ -1043,18 +1021,15 @@ struct SettingsContent: View {
                         }
                     }
                 }
-                SettingsRow("Swipe on the notch", symbol: "hand.draw.fill", tint: .blue, divider: true) {
+                SettingsRow("Swipe on the notch", info: "Swipe down with two fingers on the notch to open it, and up to close it.", symbol: "hand.draw.fill", tint: .blue, divider: true) {
                     Toggle("Swipe on the notch", isOn: $model.swipeGestures).toggleStyle(NotchSwitchStyle())
-                        .help("Two-finger swipe down on the notch to open it, and up to close it.")
                 }
-                SettingsRow("Haptic feedback", symbol: "hand.tap.fill", tint: .purple, divider: true) {
+                SettingsRow("Haptic feedback", info: "A light tap on the trackpad when the glance opens or a swipe lands. Needs a Force Touch trackpad.", symbol: "hand.tap.fill", tint: .purple, divider: true) {
                     Toggle("Haptic feedback", isOn: $haptics).toggleStyle(NotchSwitchStyle())
-                        .help("A light tap on a Force Touch trackpad as the glance opens, a swipe lands, or a file moves between destinations.")
                 }
-                SettingsRow("Welcome", symbol: "hand.wave.fill", tint: .yellow, divider: true) {
+                SettingsRow("Welcome", info: "Walks you through the agent, look and notch updates again.", symbol: "hand.wave.fill", tint: .yellow, divider: true) {
                     Button("Show again") { model.page = .welcome(step: 0); model.activatePanel?() }
                         .buttonStyle(NotchPillButtonStyle(small: true))
-                        .help("Choose the agent, look and notch updates again.")
                 }
             }
             SettingsGroup(PanelTheme.pick("Agents", "Agents", "Harnesses")) {
@@ -1371,7 +1346,7 @@ struct OpenAtLoginToggle: View {
 }
 
 /// A settings card. `title` heads it in Tahoe (bold, System Settings) and
-/// Instrument (a rule label); Refined groups stay untitled.
+/// Instrument (a rule label), quietly in Refined.
 struct SettingsGroup<Content: View>: View {
     var title: String?
     var content: Content
@@ -1420,13 +1395,18 @@ struct SettingsGroup<Content: View>: View {
 /// leads with a System Settings icon tile when `symbol` is set.
 struct SettingsRow<Control: View>: View {
     var title: String
+    /// What the setting does, shown while the pointer rests on the row.
+    var info: String?
     var symbol: String?
     var tint: Color
     var divider: Bool
     var control: Control
+    @State private var hovering = false
+    @State private var explaining = false
 
-    init(_ title: String, symbol: String? = nil, tint: Color = .gray, divider: Bool = false, @ViewBuilder control: () -> Control) {
+    init(_ title: String, info: String? = nil, symbol: String? = nil, tint: Color = .gray, divider: Bool = false, @ViewBuilder control: () -> Control) {
         self.title = title
+        self.info = info
         self.symbol = symbol
         self.tint = tint
         self.divider = divider
@@ -1446,7 +1426,7 @@ struct SettingsRow<Control: View>: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: theme == .tahoe ? 10 : 12) {
                     if let icon { SettingsIcon(symbol: icon, tint: tint) }
-                    Text(title).fixedSize(horizontal: true, vertical: false)
+                    label.fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 0)
                     // Caps a long folder name so it truncates instead of stacking; wide
                     // enough for the archive choices' full words (230 points in Instrument).
@@ -1455,7 +1435,7 @@ struct SettingsRow<Control: View>: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         if let icon { SettingsIcon(symbol: icon, tint: tint) }
-                        Text(title)
+                        label
                     }
                     control
                 }
@@ -1464,8 +1444,79 @@ struct SettingsRow<Control: View>: View {
             .font(.system(size: 13))
             .padding(.horizontal, theme == .refined ? 14 : 12)
             .frame(minHeight: theme == .tahoe ? 42 : 40)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .accessibilityHint(info ?? "")
         }
         .fixedSize(horizontal: false, vertical: true)
+        .anchorPreference(key: SettingsInfoKey.self, value: .bounds) { bounds in
+            explaining ? info.map { SettingsInfo(text: $0, row: bounds) } : nil
+        }
+        .task(id: hovering) {
+            // A pointer only passing through opens nothing.
+            if hovering, info != nil { try? await Task.sleep(for: .milliseconds(450)) }
+            if !Task.isCancelled { explaining = hovering }
+        }
+    }
+
+    /// The mark appears with the pointer, so a resting page stays plain.
+    private var label: some View {
+        HStack(spacing: 5) {
+            Text(title)
+            if info != nil {
+                Image(systemName: "info.circle").font(.system(size: 10.5))
+                    .foregroundStyle(PanelTheme.pick(CompanionStyle.tertiary, CompanionStyle.secondary, CompanionStyle.secondary))
+                    .opacity(hovering ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// The explanation of the settings row under the pointer.
+struct SettingsInfo {
+    var text: String
+    var row: Anchor<CGRect>
+}
+
+struct SettingsInfoKey: PreferenceKey {
+    static var defaultValue: SettingsInfo? { nil }
+    static func reduce(value: inout SettingsInfo?, nextValue: () -> SettingsInfo?) { value = value ?? nextValue() }
+}
+
+extension View {
+    /// Draws the hovered row's explanation over a scrolling settings page, which would clip it.
+    func settingsInfo() -> some View {
+        overlayPreferenceValue(SettingsInfoKey.self) { info in
+            GeometryReader { page in
+                if let info {
+                    let row = page[info.row]
+                    // Below the row while there is room, else above it.
+                    let above = row.maxY + 90 > page.size.height
+                    Text(info.text)
+                        .font(.system(size: 11.5)).lineSpacing(1.5).foregroundStyle(CompanionStyle.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 11).padding(.vertical, 8)
+                        .settingsInfoSurface()
+                        .frame(width: max(120, min(330, row.width - 20)), alignment: .leading)
+                        .frame(height: 0, alignment: above ? .bottom : .top)
+                        .offset(x: row.minX + 8, y: above ? row.minY + 2 : row.maxY - 2)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: info?.text)
+            .allowsHitTesting(false)
+            // The row speaks it as its hint.
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func settingsInfoSurface() -> some View {
+        // Brighter than a popover: it lies on the settings card, not on the panel.
+        let shape = RoundedRectangle(cornerRadius: PanelTheme.pick(9, 9, CompanionStyle.radius), style: .continuous)
+        return background(shape.fill(Color(white: 0.17)).shadow(color: .black.opacity(0.5), radius: 12, x: 0, y: 5))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 }
 
