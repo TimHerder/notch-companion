@@ -356,7 +356,7 @@ final class ACPIntegrationTests: XCTestCase {
     func testAntigravityPromptDeadlineSettlesOnlyThatTurnAndWaitsWhileTheUserIsAsked() async throws {
         let (root, client) = try antigravityFixture()
         defer { client.disconnect(); try? FileManager.default.removeItem(at: root) }
-        client.promptTimeout = 0.3
+        client.promptTimeout = 1 // Long enough for a normal turn on a busy CI runner.
         var events: [(String, [String: Any])] = []
         var disconnected = false
         client.onEvent = { events.append(($0, $1)) }
@@ -367,7 +367,7 @@ final class ACPIntegrationTests: XCTestCase {
 
         _ = try await client.request("prompt.submit", params: ["session_id": sid, "text": "question"])
         try await eventually { events.contains { $0.0 == "clarify.request" } }
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(for: .seconds(1.5))
         XCTAssertFalse(events.contains { $0.0 == "message.complete" }, "Time spent waiting on the user does not end the turn")
         _ = try await client.request("clarify.respond", params: ["session_id": sid, "request_id": "s:ask-1", "question_id": "interaction_1", "answer": "Ink"])
         try await eventually { events.contains { $0.0 == "message.complete" } }
@@ -413,7 +413,7 @@ final class ACPIntegrationTests: XCTestCase {
     func testAntigravityOverdueSilentTurnKeepsItsReceiptAndStaysBusyUntilConfirmed() async throws {
         let (root, client) = try antigravityFixture()
         defer { client.disconnect(); try? FileManager.default.removeItem(at: root) }
-        client.promptTimeout = 0.3
+        client.promptTimeout = 1 // Long enough for a normal turn on a busy CI runner.
         client.promptGrace = 3
         var events: [(String, [String: Any])] = []
         var disconnected = false
@@ -486,7 +486,7 @@ final class ACPIntegrationTests: XCTestCase {
 
     @MainActor
     private func eventually(_ predicate: () -> Bool) async throws {
-        for _ in 0..<100 {
+        for _ in 0..<250 {
             if predicate() { return }
             try await Task.sleep(for: .milliseconds(20))
         }

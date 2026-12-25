@@ -2,7 +2,7 @@
 # Render actual native views with mock transport and temporary session storage.
 # --theme refined|tahoe|instrument|all picks the expanded panel's design
 # (default refined, into build/ui-review; others into build/ui-review-<theme>).
-# `all` compiles once and renders every theme. Other arguments go to the renderer.
+# `all` compiles once and renders every theme at once. Other arguments go to the renderer.
 set -euo pipefail
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
@@ -50,10 +50,13 @@ mkdir -p "$OBJECTS"
     "$PROJECT_ROOT/Tests/Fixtures/InterfacePreview.swift")
 xcrun swiftc "$OBJECTS"/*.o "${FLUID_OBJECTS[@]}" -lc++ -o "$BUILD_PATH/render"
 ditto "$BIN_PATH/NotchCompanion_NotchCompanion.bundle" "$BUILD_PATH/NotchCompanion_NotchCompanion.bundle"
+RENDERS=()
 for THEME in "${THEMES[@]}"; do
     OUTPUT_PATH="$BUILD_PATH"
     [[ "$THEME" == refined ]] || OUTPUT_PATH="$BUILD_PATH-$THEME"
     mkdir -p "$OUTPUT_PATH"
     echo "Rendering $THEME into ${OUTPUT_PATH#"$PROJECT_ROOT"/}"
-    "$BUILD_PATH/render" "$OUTPUT_PATH" --theme "$THEME" ${ARGS[@]+"${ARGS[@]}"}
+    "$BUILD_PATH/render" "$OUTPUT_PATH" --theme "$THEME" ${ARGS[@]+"${ARGS[@]}"} &
+    RENDERS+=($!)
 done
+for RENDER in "${RENDERS[@]}"; do wait "$RENDER"; done
