@@ -67,10 +67,15 @@ class RunnerRecoveryTests(unittest.TestCase):
         self.recover()
         self.assertEqual(self.posts, [f"repos/{REPO}/actions/runs/123/rerun"])
 
-    def test_a_main_push_recovers_too(self):
+    def test_a_main_push_never_keeps_an_old_version_plan(self):
+        # App build plans the version. Another release can land before a retry gets its turn.
         self.run.update(event="push", head_branch="main", pull_requests=[])
         self.recover()
-        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.posts, [f"repos/{REPO}/actions/runs/123/rerun"])
+        self.posts.clear()
+        self.jobs = [{**self.passed, "name": "Offline tests"}, {**self.failed, "name": "App build"}, self.publish]
+        self.recover()
+        self.assertEqual(self.posts, [f"repos/{REPO}/actions/jobs/100/rerun"])
 
     def test_retries_stop_at_the_limit(self):
         for attempt in range(1, ci.AUTOMATIC_RETRIES + 1):

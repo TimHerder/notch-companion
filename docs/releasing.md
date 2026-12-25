@@ -52,8 +52,9 @@ authenticated Mac mini off hosted jobs.
 Sometimes GitHub never gives a job a `macos-26` runner and gives up after about 15
 minutes (no runner assigned, no steps run, and the annotation *"The job was not
 acquired by Runner of type hosted even after multiple attempts"*). The
-`Recover runner allocation` workflow then reruns just that job, or the whole run
-if both Mac jobs were affected, up to three times. Recovery applies only to
+`Recover runner allocation` workflow then retries up to three times. It reruns just
+that job, or the whole run if both Mac jobs were affected or if keeping `App build`
+on `main` would keep an old version plan. Recovery applies only to
 `main` pushes, and to open collaborator PRs whose head hasn't changed.
 
 Anything else stays failed for you to investigate: a failed test, build or
@@ -109,6 +110,8 @@ and asset lists can lag a write; it never repeats the write while waiting.
 - **Publish failed after checks passed:** rerun only the failed publish job. It
   reuses the original artifact. Rerunning the whole workflow rebuilds the app,
   and the new bytes are refused if the release already has assets.
+- **Publish says the publication plan changed:** another release landed first.
+  Nothing was published, so rerun all jobs to plan a new version.
 - **Checks failed:** investigate, then rerun. Source fixes go through a new PR.
 - **Mismatched metadata or assets:** investigate and make a new release. Never
   force-push, or delete a published release.

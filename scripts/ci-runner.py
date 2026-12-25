@@ -83,12 +83,14 @@ def recover(repo, event):
     if fresh.get("run_attempt") != attempt or fresh.get("status") != "completed" or not current_source(repo, fresh):
         report("No recovery: run or source changed during inspection.")
         return
-    if len(failed) == 1:  # Keeps the other job's result; jobs that depend on this one rerun too.
+    # A single rerun keeps the other job's result. On main that must never be App build's:
+    # it holds the version plan, and another release can land before the retry gets its turn.
+    if len(failed) == 1 and (run["event"] != "push" or failed[0]["name"] == "App build"):
         job_id = failed[0]["id"]
         if type(job_id) is not int or job_id < 1:
             raise ValueError("Invalid job ID.")
         api(f"repos/{repo}/actions/jobs/{job_id}/rerun", method="POST")
-    else:  # GitHub accepts one job rerun per attempt.
+    else:  # Also for two jobs: GitHub accepts one job rerun per attempt.
         api(f"{path}/rerun", method="POST")
     report(f"Requested retry {attempt} of {AUTOMATIC_RETRIES} for run {run_id}: "
            + ", ".join(job["name"] for job in failed) + " never got a runner.")

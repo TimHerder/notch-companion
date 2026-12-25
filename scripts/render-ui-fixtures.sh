@@ -51,6 +51,8 @@ mkdir -p "$OBJECTS"
 xcrun swiftc "$OBJECTS"/*.o "${FLUID_OBJECTS[@]}" -lc++ -o "$BUILD_PATH/render"
 ditto "$BIN_PATH/NotchCompanion_NotchCompanion.bundle" "$BUILD_PATH/NotchCompanion_NotchCompanion.bundle"
 RENDERS=()
+# Background renders ignore Ctrl-C, so stop them with the script.
+trap 'kill ${RENDERS[@]+"${RENDERS[@]}"} 2>/dev/null || true' EXIT
 for THEME in "${THEMES[@]}"; do
     OUTPUT_PATH="$BUILD_PATH"
     [[ "$THEME" == refined ]] || OUTPUT_PATH="$BUILD_PATH-$THEME"
