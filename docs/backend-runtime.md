@@ -680,9 +680,23 @@ explicit off; `notch.showPermissionModes` defaults off. They reveal a compact
 row below the prompt field. The model picker is a bounded overlay (search,
 refresh, Close) that does not move the transcript. The choice is saved per
 conversation and applies on explicit Send. Busy parents, delegated children and
-unresolved sends block model changes. Changing a draft's runtime clears its
-model choice but keeps text/files. Choosing the default for an existing session
+unresolved sends block model changes. Changing a draft's runtime replaces its
+model choice with that agent's starting one but keeps text/files. Choosing the default for an existing session
 stages the concrete current default for the next send.
+
+**Starting model.** `runtime.startingModels` (preferences, keyed by route) holds
+the model and effort chosen on an [agent's page](interaction-design.md#an-agents-page).
+Creating a session copies it into the session's own choice (`initialModel`), so it is
+applied and verified on Send exactly like one picked in the conversation, and
+the agent's configuration is never written. Drafts from the app, scheduled runs,
+sessions an outside client creates and children delegated to another harness use
+it; a child on its parent's harness follows the parent's choice instead.
+`followsStartingModel`, saved with the session, says the choice is still
+inherited; any pick in the session ends that. Only the catalog of the session's
+own `ModelCatalogKey` (route and folder) decides whether the model or effort
+exists, since projects can configure different providers. An untouched draft is
+brought up to date when that catalog is read, and a first send reads it first if
+nothing has.
 
 **Reasoning effort** appears only when the catalog supplies efforts (Hermes,
 Codex, Claude). `RuntimeModelChoice.reasoningEffort` persists and reaches the

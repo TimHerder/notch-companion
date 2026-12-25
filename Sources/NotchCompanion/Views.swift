@@ -426,7 +426,7 @@ struct NotchHeaderView: View {
     }
 
     private var headerTitle: String {
-        switch model.page { case .sessions: return model.sessionFilter == .all ? "Your sessions" : model.sessionFilter.title; case .team: return "Delegated work"; case .agent: return "Agent details"; case .activity: return "Activity"; case .settings: return "Settings"; case .usage: return "Usage"; case .scheduled: return "Scheduled"; case .runtimeSetup(let runtime): return "Set up \(runtime.title)"; case .runtimeChooser(let defaults): return defaults ? "Default agent" : "Choose agent"; case .welcome: return "Welcome"; case .session: return model.current?.title ?? "New session" }
+        switch model.page { case .sessions: return model.sessionFilter == .all ? "Your sessions" : model.sessionFilter.title; case .team: return "Delegated work"; case .agent: return "Agent details"; case .activity: return "Activity"; case .settings: return "Settings"; case .usage: return "Usage"; case .scheduled: return "Scheduled"; case .runtimeSetup(let runtime): return runtime.title; case .runtimeChooser(let defaults): return defaults ? "Default agent" : "Choose agent"; case .welcome: return "Welcome"; case .session: return model.current?.title ?? "New session" }
     }
 
     private func teamButton(_ session: CompanionSession) -> some View {
@@ -862,7 +862,9 @@ struct SettingsContent: View {
 
     private var rows: some View {
         // The icon tiles are Tahoe's.
-        VStack(alignment: .leading, spacing: PanelTheme.pick(18, 18, 14)) {
+        let ready = model.readyRuntimes
+        let others = RuntimeKind.allCases.filter { !ready.contains($0) }
+        return VStack(alignment: .leading, spacing: PanelTheme.pick(18, 18, 14)) {
             SettingsGroup(PanelTheme.pick("Sessions", "Sessions", "Defaults")) {
                 SettingsRow("Default agent for new sessions", info: "The agent a new session starts with. You can still pick another one for each session.", symbol: "sparkle", tint: .purple) {
                     defaultAgentButton
@@ -888,6 +890,7 @@ struct SettingsContent: View {
                     }
                 }
             }
+            SettingsGroup(ready.isEmpty ? "Agents" : "Your agents") { agentRows(ready.isEmpty ? others : ready) }
             SettingsGroup("Composer") {
                 SettingsRow("Show model picker", info: "Adds the model's name under the message field. Click it to choose a model and reasoning effort for that conversation.", symbol: "cube.fill", tint: .indigo) {
                     Toggle("Show model picker", isOn: $model.showModelPicker).toggleStyle(NotchSwitchStyle())
@@ -1032,17 +1035,7 @@ struct SettingsContent: View {
                         .buttonStyle(NotchPillButtonStyle(small: true))
                 }
             }
-            SettingsGroup(PanelTheme.pick("Agents", "Agents", "Harnesses")) {
-                ForEach(Array(RuntimeKind.allCases.enumerated()), id: \.element) { index, runtime in
-                    let status = model.connectionStatus(for: runtime)
-                    SettingsRow(runtime.title, divider: index > 0) {
-                        runtimeStatus(runtime, status: status)
-                    }
-                    .help(status.message)
-                    .accessibilityElement(children: .combine)
-                    if status.connected && runtime.capabilities.modelSelection { RuntimeDefaultModelView(model: model, runtime: runtime) }
-                }
-            }
+            if !ready.isEmpty, !others.isEmpty { SettingsGroup("Add another agent") { agentRows(others) } }
             HStack(spacing: 8) {
                 if inNotch {
                     let footer = Text(model.geometry?.hasHardware == true ? "Quiet Companion · native notch" : "Quiet Companion · external display mode")
@@ -1099,33 +1092,62 @@ struct SettingsContent: View {
         }
     }
 
-    @ViewBuilder private func runtimeStatus(_ runtime: RuntimeKind, status: (connected: Bool, message: String)) -> some View {
+    private func agentRows(_ runtimes: [RuntimeKind]) -> some View {
+        ForEach(Array(runtimes.enumerated()), id: \.element) { index, runtime in
+            AgentSettingsRow(model: model, runtime: runtime, divider: index > 0)
+        }
+    }
+}
+
+/// An agent in Settings: its name, what its sessions start with and its state; the whole row opens its page.
+private struct AgentSettingsRow: View {
+    @ObservedObject var model: AppModel
+    var runtime: RuntimeKind
+    var divider: Bool
+
+    var body: some View {
+        let status = model.connectionStatus(for: runtime)
+        let pending = model.runtimeSettingsPending.contains(runtime)
         let ready = model.readyRuntimes.contains(runtime)
-        let text = model.runtimeSettingsPending.contains(runtime) ? "Check again" : status.connected ? "Connected" : ready ? "Ready" : "Set up needed"
-        let setUp = Button("Set up") { model.page = .runtimeSetup(runtime) }
-            .buttonStyle(NotchPillButtonStyle(small: true))
-            .accessibilityLabel("Set up \(runtime.title)")
-        switch PanelTheme.current {
-        case .refined, .tahoe:
-            let tahoe = PanelTheme.current == .tahoe
-            HStack(spacing: 6) {
-                Circle().fill(status.connected ? CompanionStyle.color(.finished) : CompanionStyle.amber)
-                    .frame(width: tahoe ? 7 : 6, height: tahoe ? 7 : 6)
-                Text(text)
-                setUp
+        let state = pending ? "Reconnect" : status.connected ? "Connected" : ready ? "Ready" : "Set up"
+        let starting = ready ? model.startingModel(RuntimeRoute(runtime: runtime)) : nil
+        VStack(spacing: 0) {
+            if divider {
+                Rectangle().fill(PanelTheme.pick(Color.white.opacity(0.06), CompanionStyle.separator, Color.white.opacity(0.08)))
+                    .frame(height: 0.5).padding(.leading, 42)
             }
-            .font(tahoe ? .system(size: 12.5) : CompanionStyle.callout).foregroundStyle(CompanionStyle.secondary)
-        case .instrument:
-            HStack(spacing: 7) {
-                // Connected is lit, ready is an unlit lamp, and setup needs you.
-                LED(color: status.connected ? CompanionStyle.color(.finished) : ready ? CompanionStyle.text : CompanionStyle.amber,
-                    lit: status.connected || !ready, size: 5)
-                Text(text)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(status.connected || ready ? CompanionStyle.secondary : CompanionStyle.amber)
-                setUp.padding(.leading, 3)
+            Button { model.page = .runtimeSetup(runtime) } label: {
+                HStack(spacing: 12) {
+                    AgentLogo(runtime: runtime)
+                    Text(runtime.title).layoutPriority(1)
+                    if let starting {
+                        // Whole or not at all: a sliver of a model's name says nothing.
+                        ViewThatFits(in: .horizontal) {
+                            Text([starting.model, starting.reasoningEffort.map(RuntimeModelOption.effortTitle)].compactMap { $0 }.joined(separator: " · "))
+                                .fixedSize()
+                            Text(starting.model).fixedSize()
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .font(.system(size: 11.5)).lineLimit(1)
+                        .foregroundStyle(PanelTheme.pick(CompanionStyle.tertiary, CompanionStyle.secondary, CompanionStyle.secondary))
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        // Only what is running or waits for you is lit.
+                        if pending || status.connected {
+                            Circle().fill(pending ? CompanionStyle.amber : CompanionStyle.color(.finished)).frame(width: 6, height: 6)
+                        }
+                        Text(state).font(.system(size: 12))
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(CompanionStyle.faint)
+                    }
+                    .foregroundStyle(CompanionStyle.secondary).fixedSize()
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 14).frame(minHeight: 40)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(CompanionStyle.secondary)
+            .buttonStyle(NotchRowButtonStyle(cornerRadius: PanelTheme.pick(CompanionStyle.Radius.card, 12, CompanionStyle.radius)))
+            .accessibilityLabel("\(runtime.title), \(state)")
         }
     }
 }

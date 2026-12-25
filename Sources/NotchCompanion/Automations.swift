@@ -391,6 +391,7 @@ extension AppModel {
             session.profileID = RuntimeRoute.defaultProfile(task.runtime, defaults: preferences)
             session.workspacePath = task.folder.isEmpty ? nil : task.folder
             applyNativeWorkspace(to: &session)
+            applyStartingModel(to: &session)
             if task.runtime.requiresProjectTrust, trustsProject(task.runtime, path: session.workspacePath) {
                 session.trustedProjectPath = URL(fileURLWithPath: session.workspacePath ?? workspacePath).standardizedFileURL.resolvingSymlinksInPath().path
             }

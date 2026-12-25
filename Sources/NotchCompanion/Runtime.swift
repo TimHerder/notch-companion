@@ -124,8 +124,9 @@ final class RuntimeRouter: RuntimeTransport {
         }
     }
 
+    nonisolated static let connectsOnDemand = "Connects when you send a message."
     func status(_ route: RuntimeRoute) -> (connected: Bool, message: String) {
-        states[route] ?? (false, route.runtime.isSupported ? "Connects when you send a message." : "This app cannot open \(route.title). Update the app to resume it; its history is preserved.")
+        states[route] ?? (false, route.runtime.isSupported ? Self.connectsOnDemand : "This app cannot open \(route.title). Update the app to resume it; its history is preserved.")
     }
 
     func connect() async throws {

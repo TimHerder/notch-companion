@@ -107,6 +107,10 @@ final class AppModel: ObservableObject {
     @Published var defaultRuntime: RuntimeKind = .hermes {
         didSet { preferences.set(defaultRuntime.rawValue, forKey: "runtime.default") }
     }
+    /// The model and effort new sessions start with, by route; none is the harness's own default.
+    @Published private var startingModels: [String: RuntimeModelChoice] = [:] {
+        didSet { preferences.set(try? JSONEncoder().encode(startingModels), forKey: Self.startingModelsKey) }
+    }
     @Published var showModelPicker = false {
         didSet { preferences.set(showModelPicker, forKey: "notch.showModelPicker") }
     }
@@ -470,6 +474,7 @@ final class AppModel: ObservableObject {
         preferences.set(updateStyle.rawValue, forKey: NotchUpdateStyle.key)
         configuredRuntimeProfiles = preferences.dictionary(forKey: "runtime.configuredProfiles") as? [String: String] ?? [:]
         defaultRuntime = RuntimeKind(rawValue: preferences.string(forKey: "runtime.default") ?? "hermes") ?? .hermes
+        startingModels = preferences.data(forKey: Self.startingModelsKey).flatMap { try? JSONDecoder().decode([String: RuntimeModelChoice].self, from: $0) } ?? [:]
         showModelPicker = preferences.object(forKey: "notch.showModelPicker") as? Bool ?? true
         showContextUsage = preferences.object(forKey: "notch.showContextUsage") as? Bool ?? true
         showPermissionModes = preferences.bool(forKey: "notch.showPermissionModes")
@@ -553,7 +558,7 @@ final class AppModel: ObservableObject {
         wakeDueSessions()
         resumeTimerNeedsUpdate()
         currentID = sessions.first(where: { !$0.isArchived && $0.snoozedUntil == nil && $0.parentSessionID == nil })?.id ?? topLevelSessions.first?.id ?? sessions.first?.id
-        if sessions.isEmpty { var session = CompanionSession(); session.runtime = newDraftRuntime; session.profileID = RuntimeRoute.defaultProfile(session.runtime, defaults: preferences); applyNativeWorkspace(to: &session); sessions = [session]; currentID = session.id }
+        if sessions.isEmpty { var session = CompanionSession(); session.runtime = newDraftRuntime; session.profileID = RuntimeRoute.defaultProfile(session.runtime, defaults: preferences); applyNativeWorkspace(to: &session); applyStartingModel(to: &session); sessions = [session]; currentID = session.id }
         delegationEnabled = preferences.object(forKey: "delegation.enabled") as? Bool ?? true
         configureDelegation()
         loadOutsideClients()
@@ -683,6 +688,8 @@ final class AppModel: ObservableObject {
 
     /// `refresh` makes the harness ask its providers again; `reread` only reads the list it has by now.
     func loadModels(for key: ModelCatalogKey, refresh: Bool = false, reread: Bool = false) async {
+        // Runs for a catalog already read too: a draft may have just moved to this folder.
+        defer { for session in sessions where session.messages.isEmpty && modelCatalogKey(for: session) == key { followStartingModel(session.id) } }
         guard !key.route.legacy, !loadingModelCatalogs.contains(key), refresh || reread || modelCatalogs[key] == nil else { return }
         guard key.route.runtime.capabilities.modelSelection else {
             modelCatalogErrors[key] = "\(key.route.title) does not expose a native model chooser here. Its configured default is used."
@@ -769,13 +776,62 @@ final class AppModel: ObservableObject {
         save()
     }
 
+    private static let startingModelsKey = "runtime.startingModels"
+
+    func startingModel(_ route: RuntimeRoute) -> RuntimeModelChoice? { startingModels[route.eventKey] }
+
+    /// Drafts nothing was sent in follow it, unless a model was chosen in them.
+    func setStartingModel(_ choice: RuntimeModelChoice?, for route: RuntimeRoute) {
+        guard startingModel(route) != choice else { return }
+        startingModels[route.eventKey] = choice
+        for session in sessions where session.route == route { followStartingModel(session.id) }
+        save()
+    }
+
+    /// What a session of this route starts with in this folder: the choice above, less a model or effort that this
+    /// project's own catalog does not offer; whole while that is unread. Projects can configure different
+    /// providers, so no other catalog counts.
+    func initialModel(_ key: ModelCatalogKey) -> RuntimeModelChoice? {
+        guard var choice = startingModel(key.route) else { return nil }
+        guard let catalog = modelCatalogs[key], !catalog.models.isEmpty, !catalog.contains(choice) else { return choice }
+        choice.reasoningEffort = nil
+        return catalog.contains(choice) ? choice : nil
+    }
+
+    func applyStartingModel(to session: inout CompanionSession) {
+        session.followsStartingModel = true
+        session.modelOverride = initialModel(modelCatalogKey(for: session))
+    }
+
+    /// Brings an untouched draft up to date with the starting model and its project's catalog.
+    private func followStartingModel(_ id: String) {
+        guard let session = sessions.first(where: { $0.id == id }), session.takesStartingModel, canChangeRuntime(id) else { return }
+        var updated = session
+        applyStartingModel(to: &updated)
+        if updated.modelOverride != session.modelOverride { update(id) { applyStartingModel(to: &$0) } }
+    }
+
+    /// The model a first message goes out with. One that follows the starting model takes it as its final folder
+    /// offers it, also where an earlier folder did not. That catalog is read now if nothing has yet: a scheduled
+    /// or delegated session has no picker that would have, nor does a hidden one.
+    private func modelForSend(_ session: CompanionSession) async -> RuntimeModelChoice? {
+        guard session.takesStartingModel, startingModel(session.route) != nil, session.messages.isEmpty, !session.nativeSubmissionAttempted else { return session.modelOverride }
+        // The folder may have become a new worktree since this send began.
+        let key = modelCatalogKey(for: sessions.first { $0.id == session.id } ?? session)
+        while loadingModelCatalogs.contains(key) { try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { break } }
+        await loadModels(for: key)
+        let choice = initialModel(key)
+        if choice != session.modelOverride { update(session.id) { $0.modelOverride = choice } }
+        return choice
+    }
+
     func setModel(_ choice: RuntimeModelChoice?, for id: String) {
         guard canChangeModel(id), let session = sessions.first(where: { $0.id == id }) else { return }
         if let choice {
             let catalog = modelCatalogs[modelCatalogKey(for: session)]
             guard catalog?.contains(choice) == true else { return }
         } else if session.storedID != nil { return }
-        update(id) { $0.modelOverride = choice }
+        update(id) { $0.modelOverride = choice; $0.followsStartingModel = false }
         save()
     }
 
@@ -959,6 +1015,7 @@ final class AppModel: ObservableObject {
         session.runtime = runtime ?? newDraftRuntime
         session.profileID = RuntimeRoute.defaultProfile(session.runtime, defaults: preferences)
         applyNativeWorkspace(to: &session)
+        applyStartingModel(to: &session)
         sessions.insert(session, at: 0)
         currentID = session.id
         page = .session
@@ -1219,7 +1276,7 @@ final class AppModel: ObservableObject {
 
     func setRuntime(_ runtime: RuntimeKind, for id: String) {
         guard runtime.isSupported, canChangeRuntime(id), sessions.first(where: { $0.id == id })?.runtime != runtime else { return }
-        update(id) { $0.runtime = runtime; $0.profileID = RuntimeRoute.defaultProfile(runtime, defaults: preferences); $0.modelOverride = nil; $0.permissionMode = nil; $0.fullAccessConfirmed = false; $0.runtimeInfo = nil; $0.trustedProjectPath = nil; if runtime == .openclaw { $0.worktreeBase = nil }; applyNativeWorkspace(to: &$0) }
+        update(id) { $0.runtime = runtime; $0.profileID = RuntimeRoute.defaultProfile(runtime, defaults: preferences); $0.modelOverride = nil; $0.permissionMode = nil; $0.fullAccessConfirmed = false; $0.runtimeInfo = nil; $0.trustedProjectPath = nil; if runtime == .openclaw { $0.worktreeBase = nil }; applyNativeWorkspace(to: &$0); applyStartingModel(to: &$0) }
         projectTrustSessionID = nil
         refreshConnection()
         save()
@@ -1246,6 +1303,7 @@ final class AppModel: ObservableObject {
             next.runtime = .hermes
             next.profileID = RuntimeRoute.defaultProfile(.hermes)
             next.workspacePath = original.workspacePath
+            applyStartingModel(to: &next)
             next.draft = original.draft
             next.attachments = original.attachments + [Attachment(url: contextURL)]
             next.migratedFromSessionID = original.id
@@ -1348,7 +1406,7 @@ final class AppModel: ObservableObject {
         removed.forEach(delegationServer.revoke)
         removeSystemNotices(Array(removed))
         if currentID.map(removed.contains) == true { currentID = topLevelSessions.first?.id ?? sessions.first?.id }
-        if topLevelSessions.isEmpty { var fresh = CompanionSession(); fresh.runtime = defaultRuntime; fresh.profileID = RuntimeRoute.defaultProfile(fresh.runtime, defaults: preferences); applyNativeWorkspace(to: &fresh); sessions.append(fresh); currentID = fresh.id }
+        if topLevelSessions.isEmpty { var fresh = CompanionSession(); fresh.runtime = defaultRuntime; fresh.profileID = RuntimeRoute.defaultProfile(fresh.runtime, defaults: preferences); applyNativeWorkspace(to: &fresh); applyStartingModel(to: &fresh); sessions.append(fresh); currentID = fresh.id }
         save()
     }
 
@@ -1364,9 +1422,11 @@ final class AppModel: ObservableObject {
         if setting.isProfile, let session = current, session.runtime == setting.runtime, canChangeRuntime(session.id) {
             let profile = RuntimeRoute.defaultProfile(setting.runtime, defaults: defaults)
             update(session.id) {
-                if $0.profileID != profile { $0.modelOverride = nil; $0.runtimeInfo = nil; $0.trustedProjectPath = nil }
+                let moves = $0.profileID != profile
+                if moves { $0.runtimeInfo = nil; $0.trustedProjectPath = nil }
                 $0.profileID = profile
                 applyNativeWorkspace(to: &$0)
+                if moves { applyStartingModel(to: &$0) }
             }
             save()
         }
@@ -1391,8 +1451,9 @@ final class AppModel: ObservableObject {
         if let session = current, session.runtime == .openclaw, canChangeRuntime(session.id) {
             update(session.id) {
                 $0.profileID = RuntimeProfileIdentity.openClaw(directory: identity.directory, agent: agent)
-                $0.modelOverride = nil; $0.runtimeInfo = nil
+                $0.runtimeInfo = nil
                 applyNativeWorkspace(to: &$0)
+                applyStartingModel(to: &$0)
             }
             save()
         }
@@ -1974,7 +2035,7 @@ final class AppModel: ObservableObject {
             // Before the model: Claude may reopen its idle process to allow Full access. Auto goes after it: Claude checks Auto
             // against the model, and switching to one without it silently returns the session to its default mode.
             if session.permissionMode != .auto { try await applyPermissionMode() }
-            if let choice = session.modelOverride {
+            if let choice = await modelForSend(session) {
                 let reported = sessions.first { $0.id == localID }?.runtimeInfo
                 if session.runtime == .codex || session.runtime == .claude || choice.reasoningEffort != nil || reported?.model != choice.model ||
                     (choice.provider != nil && reported?.provider != choice.provider) {

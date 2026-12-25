@@ -304,6 +304,10 @@ Compact), a transcript with an unfolded Context compacted summary
 Resume at reset (`compact-`/`full-limit-reached`), the scheduled resume above
 the composer (`compact-`/`full-resume-scheduled`) and a stopped turn with
 Continue (`compact-`/`full-turn-stopped`).
+`--setup-only` renders an agent's page ready with a chosen model
+(`setup-ready`), connected, found, missing, failed, with a model that is gone and
+unfolded (`setup-details`), and Settings with that agent's row at 560 and 252
+points (`settings-agents-`).
 `--controls-only` renders the permission chooser on Default, Auto-edit and Full
 access (`permissions-`) and a settings row's explanation under its row and above
 one near the page's end (`settings-info`, `settings-info-above`).
