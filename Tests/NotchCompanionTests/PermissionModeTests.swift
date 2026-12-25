@@ -122,11 +122,11 @@ import XCTest
         XCTAssertNil(model.current?.permissionMode, "Not offered before Claude's catalog is read")
         model.modelCatalogs[key] = catalog
         XCTAssertEqual(model.permissionModes(for: model.sessions[0]), [.ask, .autoEdit, .auto, .plan, .fullAccess])
-        model.sessions[0].modelOverride = RuntimeModelChoice(model: "old")
+        model.setModel(RuntimeModelChoice(model: "old"), for: id)
         XCTAssertEqual(model.permissionModes(for: model.sessions[0]), [.ask, .autoEdit, .plan, .fullAccess])
         model.setPermissionMode(.auto, for: id)
         XCTAssertNil(model.current?.permissionMode, "Not for a model without it")
-        model.sessions[0].modelOverride = RuntimeModelChoice(model: "new")
+        model.setModel(RuntimeModelChoice(model: "new"), for: id)
         var confirmations = 0
         model.fullAccessDecision = { _ in confirmations += 1; return true }
         model.setPermissionMode(.auto, for: id)

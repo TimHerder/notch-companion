@@ -237,6 +237,32 @@ import XCTest
         XCTAssertEqual(model.startingModel(codex), a, "The setting itself stays for you to change")
     }
 
+    func testADraftMovedToAProjectWithTheStartingModelGetsItOnSend() async throws {
+        let large = RuntimeModelChoice(model: "fixture-large"), only = RuntimeModelOption(choice: RuntimeModelChoice(model: "b"), title: "b")
+        // The new folder's catalog is already read, or nothing has read it because the picker is hidden.
+        for (known, returned) in [(true, false), (false, false), (true, true)] {
+            let (model, transport, _, defaults) = makeModel()
+            model.showModelPicker = false
+            await model.connect()
+            let codex = route(.codex, defaults)
+            model.modelCatalogs[ModelCatalogKey(route: codex, cwd: "/tmp/one")] = RuntimeModelCatalog(defaultModel: only.choice, models: [only])
+            if known {
+                model.modelCatalogs[ModelCatalogKey(route: codex, cwd: "/tmp/two")] = RuntimeModelCatalog(defaultModel: only.choice, models: [only, RuntimeModelOption(choice: large, title: "Large")])
+            }
+            model.setStartingModel(large, for: codex)
+            await model.newSession(showPanel: false, runtime: .codex, workspace: "/tmp/one")
+            let id = try XCTUnwrap(model.currentID)
+            XCTAssertNil(choice(model, id), "Not offered in the first folder")
+            if returned { model.setModel(nil, for: id) } // an explicit “Use runtime default” stays one
+            model.update(id) { $0.workspacePath = "/tmp/two" }
+            model.draft = "Go"
+            await model.send()
+            XCTAssertEqual(transport.calls.first { $0.0 == "session.model.set" }?.1["model"] as? String, returned ? nil : "fixture-large")
+            XCTAssertEqual(choice(model, id), returned ? nil : large)
+            XCTAssertEqual(transport.count("prompt.submit"), 1)
+        }
+    }
+
     func testAColdFirstSendChecksTheStartingModelBeforeUsingIt() async throws {
         for (starting, sent) in [(RuntimeModelChoice(model: "retired"), nil), (RuntimeModelChoice(model: "fixture-large", reasoningEffort: "retired"), "fixture-large"),
                                  (RuntimeModelChoice(model: "fixture-large", reasoningEffort: "high"), "fixture-large")] as [(RuntimeModelChoice, String?)] {

@@ -786,8 +786,9 @@ final class AppModel: ObservableObject {
         save()
     }
 
-    /// What a session of this route starts with in this folder: the choice above, less a model or effort that
-    /// project's own catalog does not offer. Projects can configure different providers, so no other one counts.
+    /// What a session of this route starts with in this folder: the choice above, less a model or effort that this
+    /// project's own catalog does not offer; whole while that is unread. Projects can configure different
+    /// providers, so no other catalog counts.
     func initialModel(_ key: ModelCatalogKey) -> RuntimeModelChoice? {
         guard var choice = startingModel(key.route) else { return nil }
         guard let catalog = modelCatalogs[key], !catalog.models.isEmpty, !catalog.contains(choice) else { return choice }
@@ -808,10 +809,11 @@ final class AppModel: ObservableObject {
         if updated.modelOverride != session.modelOverride { update(id) { applyStartingModel(to: &$0) } }
     }
 
-    /// The model a first message goes out with. A starting model is checked against the project's catalog, read
-    /// now if nothing has yet: a scheduled or delegated session has no picker that would have.
+    /// The model a first message goes out with. One that follows the starting model takes it as its final folder
+    /// offers it, also where an earlier folder did not. That catalog is read now if nothing has yet: a scheduled
+    /// or delegated session has no picker that would have, nor does a hidden one.
     private func modelForSend(_ session: CompanionSession) async -> RuntimeModelChoice? {
-        guard session.takesStartingModel, session.modelOverride != nil, session.messages.isEmpty, !session.nativeSubmissionAttempted else { return session.modelOverride }
+        guard session.takesStartingModel, startingModel(session.route) != nil, session.messages.isEmpty, !session.nativeSubmissionAttempted else { return session.modelOverride }
         // The folder may have become a new worktree since this send began.
         let key = modelCatalogKey(for: sessions.first { $0.id == session.id } ?? session)
         while loadingModelCatalogs.contains(key) { try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { break } }
