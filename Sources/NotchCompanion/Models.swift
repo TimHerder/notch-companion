@@ -283,6 +283,10 @@ struct CompanionSession: Identifiable, Codable, Equatable {
     var pendingSubmission: PendingSubmission? = nil
     var stagedSubmission: StagedSubmission? = nil
     var modelOverride: RuntimeModelChoice? = nil
+    /// Whether `modelOverride` is still the agent's starting model, rather than a choice made for this session.
+    /// Nil in a session saved before starting models: one without a choice follows.
+    var followsStartingModel: Bool? = nil
+    var takesStartingModel: Bool { followsStartingModel ?? (modelOverride == nil) }
     /// Nil is Inherit: the native profile's approvals apply.
     var permissionMode: PermissionMode? = nil
     var fullAccessConfirmed: Bool = false
@@ -516,7 +520,7 @@ extension CompanionSession {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, runtimeID, storedID, title, state, messages, tools, agents, changes, createdAt, updatedAt, draft, attachments, workspacePath, parentTurnComplete, completionID, acknowledgedCompletionID, isArchived, runtime, profileID, isLegacyPrivate, migratedFromSessionID, nativeSubmissionAttempted, pendingSubmission, stagedSubmission, modelOverride, permissionMode, fullAccessConfirmed, turnTokens, turnUsage, turnEndedAt, turnOutcome, runtimeInfo, trustedProjectPath, nativeActivityUnverified, parentSessionID, delegation, queuedSends, lastSeenAt, snoozedUntil, isPinned, prePlanPermissionMode, planReadyDismissedTurnID, planTurnID, titleIsAutomatic, worktreeBase, worktree, pullRequest, earlierStoredIDs, limitResets, forkedFrom, pullRequestWatch, goal, resumeAt, compactedTurnID
+        case id, runtimeID, storedID, title, state, messages, tools, agents, changes, createdAt, updatedAt, draft, attachments, workspacePath, parentTurnComplete, completionID, acknowledgedCompletionID, isArchived, runtime, profileID, isLegacyPrivate, migratedFromSessionID, nativeSubmissionAttempted, pendingSubmission, stagedSubmission, modelOverride, followsStartingModel, permissionMode, fullAccessConfirmed, turnTokens, turnUsage, turnEndedAt, turnOutcome, runtimeInfo, trustedProjectPath, nativeActivityUnverified, parentSessionID, delegation, queuedSends, lastSeenAt, snoozedUntil, isPinned, prePlanPermissionMode, planReadyDismissedTurnID, planTurnID, titleIsAutomatic, worktreeBase, worktree, pullRequest, earlierStoredIDs, limitResets, forkedFrom, pullRequestWatch, goal, resumeAt, compactedTurnID
     }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -551,6 +555,7 @@ extension CompanionSession {
         pendingSubmission = try values.decodeIfPresent(PendingSubmission.self, forKey: .pendingSubmission)
         stagedSubmission = try values.decodeIfPresent(StagedSubmission.self, forKey: .stagedSubmission)
         modelOverride = try values.decodeIfPresent(RuntimeModelChoice.self, forKey: .modelOverride)
+        followsStartingModel = try values.decodeIfPresent(Bool.self, forKey: .followsStartingModel)
         // A mode this build does not know falls back to Inherit instead of
         // discarding the conversation.
         permissionMode = try? values.decodeIfPresent(PermissionMode.self, forKey: .permissionMode)

@@ -1490,12 +1490,14 @@ one page per agent, titled with its name and the same in all three designs:
   in a submenu when there are several, and **Reasoning effort** when the model
   offers efforts (**Automatic** leaves it to the agent). Opening the page reads the models,
   which starts the agent's connection. The choice applies to new
-  sessions, scheduled ones and children delegated to this agent by another one, and to
-  drafts nothing was sent in that still had the earlier choice; each session can
+  sessions, scheduled ones and children delegated to this agent by another one.
+  Drafts nothing was sent in follow a later change, unless you picked a model in
+  them, the same one or **Use runtime default** included. Each session can
   still switch. It is kept per profile in the app's preferences and never written to the
-  agent's configuration. A model the agent no longer offers is named in amber and
-  new sessions use the agent's own default; an effort it dropped becomes
-  **Automatic**.
+  agent's configuration. A model the agent no longer offers is named in amber.
+  Whether a session gets it depends on that session's own project: where the
+  project does not offer it, the session uses the agent's own default, and an effort it
+  lacks becomes **Automatic**.
 - **Agent** (OpenClaw only): its configured agents.
 - **Installation and profile** is folded: the installation and profile folder
   with **Choose…** and **Automatic**, the reason when nothing was found, the

@@ -158,25 +158,23 @@ import XCTest
 
     // MARK: The model new sessions start with
 
-    func testNewSessionsAndUntouchedDraftsStartWithTheAgentsChosenModel() async throws {
-        let (model, transport, url, defaults) = makeModel()
-        await model.connect()
-        let codex = RuntimeRoute(runtime: .codex, profileID: RuntimeRoute.defaultProfile(.codex, defaults: defaults))
-        let large = RuntimeModelChoice(model: "fixture-large", reasoningEffort: "high")
-        let other = RuntimeModelChoice(model: "fixture-default")
-        await model.newSession(showPanel: false, runtime: .codex)
-        let draft = try XCTUnwrap(model.currentID)
-        await model.newSession(showPanel: false, runtime: .codex)
-        let explicit = try XCTUnwrap(model.currentID)
-        model.update(explicit) { $0.modelOverride = other }
-        func choice(_ id: String) -> RuntimeModelChoice? { model.sessions.first { $0.id == id }?.modelOverride }
+    private func route(_ runtime: RuntimeKind, _ defaults: UserDefaults) -> RuntimeRoute {
+        RuntimeRoute(runtime: runtime, profileID: RuntimeRoute.defaultProfile(runtime, defaults: defaults))
+    }
 
-        model.setStartingModel(large, for: codex)
-        XCTAssertEqual(choice(draft), large, "Nothing was sent in it yet")
-        XCTAssertEqual(choice(explicit), other, "Your own choice stays")
+    private func choice(_ model: AppModel, _ id: String?) -> RuntimeModelChoice? { model.sessions.first { $0.id == id }?.modelOverride }
+
+    func testNewSessionsAndUntouchedDraftsStartWithTheAgentsChosenModel() async throws {
+        let (model, transport, _, defaults) = makeModel()
+        await model.connect()
+        let codex = route(.codex, defaults), large = RuntimeModelChoice(model: "fixture-large", reasoningEffort: "high")
         await model.newSession(showPanel: false, runtime: .codex)
-        let sent = try XCTUnwrap(model.currentID)
-        XCTAssertEqual(choice(sent), large)
+        let draft = model.currentID
+        model.setStartingModel(large, for: codex)
+        XCTAssertEqual(choice(model, draft), large, "Nothing was sent in it yet")
+        await model.newSession(showPanel: false, runtime: .codex)
+        let sent = model.currentID
+        XCTAssertEqual(choice(model, sent), large)
         model.draft = "Go"
         await model.send()
         let set = try XCTUnwrap(transport.calls.first { $0.0 == "session.model.set" }?.1)
@@ -185,44 +183,85 @@ import XCTest
         // Another agent keeps its own, and switching a draft's agent switches its start.
         await model.newSession(showPanel: false, runtime: .pi)
         let pi = try XCTUnwrap(model.currentID)
-        XCTAssertNil(choice(pi))
+        XCTAssertNil(choice(model, pi))
         model.setRuntime(.codex, for: pi)
-        XCTAssertEqual(choice(pi), large)
-
-        // It survives a restart, and clearing it leaves sessions that ran alone.
-        let (reopened, _, _, _) = makeModel(storage: url.deletingLastPathComponent().appendingPathComponent("other/sessions.json"), preferences: defaults)
-        XCTAssertEqual(reopened.startingModel(codex), large)
+        XCTAssertEqual(choice(model, pi), large)
         model.setStartingModel(nil, for: codex)
-        XCTAssertNil(choice(draft))
-        XCTAssertEqual(choice(sent), large)
+        XCTAssertNil(choice(model, draft))
+        XCTAssertEqual(choice(model, sent), large, "A session that ran keeps its model")
     }
 
-    func testAModelTheAgentNoLongerOffersIsNotGivenToNewSessions() async throws {
+    func testAModelPickedInADraftStaysWhateverTheStartingModelBecomes() async throws {
+        let (model, transport, url, defaults) = makeModel()
+        transport.offersAuto = true // the catalog has both fixture models
+        await model.connect()
+        let codex = route(.codex, defaults), large = RuntimeModelChoice(model: "fixture-large"), other = RuntimeModelChoice(model: "fixture-default")
+        await model.loadModels(for: ModelCatalogKey(route: codex, cwd: model.workspacePath))
+        model.setStartingModel(large, for: codex)
+        var drafts: [String] = []
+        for _ in 0..<3 { await model.newSession(showPanel: false, runtime: .codex); drafts.append(try XCTUnwrap(model.currentID)) }
+        let (untouched, picked, returned) = (drafts[0], drafts[1], drafts[2])
+        // Away and back to the starting model, and an explicit return to the agent's own default.
+        model.setModel(other, for: picked)
+        model.setModel(large, for: picked)
+        model.setModel(nil, for: returned)
+        model.setStartingModel(other, for: codex)
+        XCTAssertEqual([untouched, picked, returned].map { choice(model, $0) }, [other, large, nil])
+        // The intent survives a restart.
+        XCTAssertTrue(model.save())
+        let (reopened, _, _, _) = makeModel(storage: url, preferences: defaults)
+        XCTAssertEqual(reopened.startingModel(codex), other)
+        reopened.setStartingModel(large, for: codex)
+        XCTAssertEqual([untouched, picked, returned].map { choice(reopened, $0) }, [large, large, nil])
+        reopened.setStartingModel(nil, for: codex)
+        XCTAssertEqual([untouched, picked, returned].map { choice(reopened, $0) }, [nil, large, nil])
+    }
+
+    func testOnlyTheSessionsOwnProjectDecidesWhetherItsStartingModelExists() async throws {
         let (model, _, _, defaults) = makeModel()
         await model.connect()
-        let route = RuntimeRoute(runtime: .codex, profileID: RuntimeRoute.defaultProfile(.codex, defaults: defaults))
-        let retired = RuntimeModelChoice(model: "retired")
-        model.setStartingModel(retired, for: route)
-        XCTAssertEqual(model.initialModel(route), retired, "Not known yet")
-        await model.loadModels(for: ModelCatalogKey(route: route, cwd: model.workspacePath))
-        XCTAssertNil(model.initialModel(route))
-        await model.newSession(showPanel: false, runtime: .codex)
-        XCTAssertNil(model.current?.modelOverride)
-        XCTAssertEqual(model.startingModel(route), retired, "The choice itself stays for you to change")
-        // Losing only the effort keeps the model.
-        model.setStartingModel(RuntimeModelChoice(model: "fixture-large", reasoningEffort: "retired"), for: route)
-        XCTAssertEqual(model.initialModel(route), RuntimeModelChoice(model: "fixture-large"))
+        let codex = route(.codex, defaults), a = RuntimeModelChoice(model: "a", reasoningEffort: "high")
+        func catalog(_ name: String, efforts: [String] = []) -> RuntimeModelCatalog {
+            RuntimeModelCatalog(defaultModel: RuntimeModelChoice(model: name), models: [RuntimeModelOption(choice: RuntimeModelChoice(model: name), title: name, reasoningEfforts: efforts)])
+        }
+        func key(_ folder: String) -> ModelCatalogKey { ModelCatalogKey(route: codex, cwd: folder) }
+        func draft(in folder: String) async -> String? { await model.newSession(showPanel: false, runtime: .codex, workspace: folder); return model.currentID }
+        model.setStartingModel(a, for: codex)
+        // One offers it and Two does not; Three dropped only the effort, and nobody has read Four's.
+        model.modelCatalogs = [key("/tmp/one"): catalog("a", efforts: ["high"]), key("/tmp/two"): catalog("b"), key("/tmp/three"): catalog("a")]
+        let one = await draft(in: "/tmp/one"), two = await draft(in: "/tmp/two"), three = await draft(in: "/tmp/three"), four = await draft(in: "/tmp/four")
+        XCTAssertEqual([one, two, three, four].map { choice(model, $0) }, [a, nil, RuntimeModelChoice(model: "a"), a])
+        // Reading Four's own catalog (the fixture's, without it) settles that draft and no other.
+        await model.loadModels(for: key("/tmp/four"))
+        XCTAssertEqual([one, two, three, four].map { choice(model, $0) }, [a, nil, RuntimeModelChoice(model: "a"), nil])
+        XCTAssertEqual(model.startingModel(codex), a, "The setting itself stays for you to change")
+    }
+
+    func testAColdFirstSendChecksTheStartingModelBeforeUsingIt() async throws {
+        for (starting, sent) in [(RuntimeModelChoice(model: "retired"), nil), (RuntimeModelChoice(model: "fixture-large", reasoningEffort: "retired"), "fixture-large"),
+                                 (RuntimeModelChoice(model: "fixture-large", reasoningEffort: "high"), "fixture-large")] as [(RuntimeModelChoice, String?)] {
+            let (model, transport, _, defaults) = makeModel()
+            await model.connect()
+            model.setStartingModel(starting, for: route(.codex, defaults))
+            await model.newSession(showPanel: false, runtime: .codex, workspace: "/tmp/cold")
+            XCTAssertTrue(model.modelCatalogs.isEmpty)
+            model.draft = "Go"
+            await model.send()
+            let set = transport.calls.first { $0.0 == "session.model.set" }?.1
+            XCTAssertEqual(set?["model"] as? String, sent)
+            XCTAssertEqual(set?["reasoning_effort"] as? String, starting.reasoningEffort == "high" ? "high" : nil)
+            XCTAssertEqual(transport.count("prompt.submit"), 1, "The message goes out either way")
+            XCTAssertEqual(transport.calls.first { $0.0 == "runtime.models" }?.1["cwd"] as? String, "/tmp/cold")
+        }
     }
 
     func testAChildFollowsItsParentsModelOrItsOwnAgentsStart() async throws {
         let (model, _, _, defaults) = makeModel()
         let large = RuntimeModelChoice(model: "fixture-large")
-        for runtime in [RuntimeKind.codex, .pi] {
-            model.setStartingModel(large, for: RuntimeRoute(runtime: runtime, profileID: RuntimeRoute.defaultProfile(runtime, defaults: defaults)))
-        }
+        for runtime in [RuntimeKind.codex, .pi] { model.setStartingModel(large, for: route(runtime, defaults)) }
         let (parentID, caller) = try await activeParent(model)
         // The user returned this parent to Codex's own default.
-        model.update(parentID) { $0.modelOverride = nil }
+        model.update(parentID) { $0.modelOverride = nil; $0.followsStartingModel = false }
         let same = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Same agent"])
         XCTAssertNil(try XCTUnwrap(child(model, task: same["taskId"])).modelOverride)
         let other = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Other agent", "target": ["runtime": "pi"]])
@@ -591,13 +630,14 @@ import XCTest
     func testAWaitCountsChildCreationAgainstItsTimeout() async throws {
         let (model, transport, _, _) = makeModel()
         let (_, caller) = try await activeParent(model)
-        transport.createDelay = .milliseconds(800)
+        transport.createDelay = .milliseconds(1600)
         let started = Date()
-        let waited = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Slow start", "mode": "wait", "timeoutMs": 600])
+        let waited = try await model.handleDelegationTool(caller, name: "delegate_task", arguments: ["task": "Slow start", "mode": "wait", "timeoutMs": 1500])
         XCTAssertEqual(waited["waitTimedOut"] as? Bool, true)
         XCTAssertEqual(waited["next"] as? String, Delegation.next)
         // One budget from the call, so an OpenClaw wait answers inside the Gateway's node deadline.
-        XCTAssertLessThan(Date().timeIntervalSince(started), 1.2, "A 0.8 s creation uses up the 0.6 s budget, so the wait returns at once")
+        // Counted from the end of creation it would take 3.1 s; the margin is for a busy Mac.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.9, "A 1.6 s creation uses up the 1.5 s budget, so the wait returns at once")
     }
 
     func testAGrandchildKeepsEveryoneBusyUntilItEnds() async throws {

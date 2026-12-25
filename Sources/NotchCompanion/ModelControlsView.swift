@@ -420,7 +420,7 @@ struct ModelControlsView: View {
             }
             let options = catalog?.matchingModels(search) ?? []
             let chosen = chosenModel(session, among: options)
-            ModelList(selected: chosen, roomy: options.count > 4 || !search.isEmpty) {
+            ModelList(selected: chosen, roomy: (catalog?.models.count ?? 0) > 4) {
                 if let defaultModel = catalog?.defaultModel, search.isEmpty {
                     choiceRow(title: "Use runtime default", detail: catalog?.title(for: defaultModel),
                               selected: session.modelOverride == nil && session.runtimeInfo?.model == nil) {

@@ -690,8 +690,13 @@ Creating a session copies it into the session's own choice (`initialModel`), so 
 applied and verified on Send exactly like one picked in the conversation, and
 the agent's configuration is never written. Drafts from the app, scheduled runs,
 sessions an outside client creates and children delegated to another harness use
-it; a child on its parent's harness follows the parent's choice instead. Once a
-catalog of that route is known and lacks the model, new sessions get none.
+it; a child on its parent's harness follows the parent's choice instead.
+`followsStartingModel`, saved with the session, says the choice is still
+inherited; any pick in the session ends that. Only the catalog of the session's
+own `ModelCatalogKey` (route and folder) decides whether the model or effort
+exists, since projects can configure different providers. An untouched draft is
+brought up to date when that catalog is read, and a first send reads it first if
+nothing has.
 
 **Reasoning effort** appears only when the catalog supplies efforts (Hermes,
 Codex, Claude). `RuntimeModelChoice.reasoningEffort` persists and reaches the

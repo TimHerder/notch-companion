@@ -480,8 +480,9 @@ extension AppModel {
             throw DelegationFailure("provider_unavailable", "\(runtime.title) is not available here.")
         }
         var choice: RuntimeModelChoice?
+        var follows = false
+        let key = delegationCatalogKey(runtime, parent: parent)
         if let model = target["model"] as? String, !model.isEmpty {
-            let key = delegationCatalogKey(runtime, parent: parent)
             if modelCatalogs[key] == nil { await loadModels(for: key) }
             let named = modelCatalogs[key]?.models(named: model) ?? []
             guard let option = named.first else {
@@ -499,10 +500,12 @@ extension AppModel {
             choice = parent.modelOverride
             choice?.ultracode = nil // The user's Ultracode is for that conversation only; a child keeps its profile's own.
         } else {
-            choice = initialModel(RuntimeRoute(runtime: runtime, profileID: RuntimeRoute.defaultProfile(runtime, defaults: preferences)))
+            // The child's permission mode below depends on its model, so the project's catalog is read first.
+            if startingModel(key.route) != nil, modelCatalogs[key] == nil { await loadModels(for: key) }
+            choice = initialModel(key)
+            follows = true
         }
         let requested = try Delegation.requestedMode(arguments)
-        let key = delegationCatalogKey(runtime, parent: parent)
         // Without its model catalog a child of an Auto session would only step down to Auto-edit.
         if [parent.permissionMode, requested].contains(.auto), modelCatalogs[key] == nil { await loadModels(for: key) }
         let permission = try Delegation.childMode(parent: parent.permissionMode, requested: requested,
@@ -522,6 +525,7 @@ extension AppModel {
         session.permissionMode = permission
         session.fullAccessConfirmed = permission == .fullAccess // the user confirmed it on the parent
         session.modelOverride = choice
+        session.followsStartingModel = follows
         return session
     }
 
