@@ -13,7 +13,7 @@ struct RuntimeModelChoice: Codable, Hashable, Identifiable {
     var hermesSessionValue: String? {
         let tokens = [model] + [provider].compactMap { $0 }
         guard tokens.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") &&
-            $0.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._/:@+")).contains($0) }
+            $0.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._/:@+[]")).contains($0) }
         }) else { return nil }
         // A bare model lets Hermes auto-detect another provider (including an
         // unauthenticated aggregator). The adapter waits for the live agent
@@ -26,12 +26,15 @@ struct RuntimeModelChoice: Codable, Hashable, Identifiable {
 struct RuntimeModelOption: Identifiable, Equatable {
     var choice: RuntimeModelChoice
     var title: String
+    /// The provider's display name, where a catalog lists several.
+    var providerTitle: String? = nil
     var reasoningEfforts: [String] = []
     var defaultReasoningEffort: String? = nil
     var offersUltracode = false
     /// Claude Code's Auto permission mode works with this model and its settings do not turn it off.
     var offersAuto = false
     var id: String { choice.id }
+    var provider: String { providerTitle ?? choice.provider ?? "" }
 
     static func effortTitle(_ effort: String) -> String { effort == "xhigh" ? "Extra high" : effort.capitalized }
 }
@@ -48,7 +51,32 @@ struct RuntimeModelCatalog: Equatable {
     var note: String? = nil
 
     func matchingModels(_ search: String) -> [RuntimeModelOption] {
-        models.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.choice.model.localizedCaseInsensitiveContains(search) }
+        models.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.choice.model.localizedCaseInsensitiveContains(search)
+            || $0.provider.localizedCaseInsensitiveContains(search) }
+    }
+
+    struct Section: Identifiable {
+        var title: String
+        var options: [RuntimeModelOption]
+        var id: String { title }
+    }
+
+    /// The models under their providers' names, both in the catalog's order.
+    static func sections(_ options: [RuntimeModelOption]) -> [Section] {
+        options.reduce(into: []) { sections, option in
+            if let index = sections.firstIndex(where: { $0.title == option.provider }) { sections[index].options.append(option) }
+            else { sections.append(Section(title: option.provider, options: [option])) }
+        }
+    }
+    var listsSeveralProviders: Bool { models.contains { $0.provider != models[0].provider } }
+
+    /// How an agent names a model when it delegates: with its provider where the catalog has several, since they can share names.
+    func delegationName(_ choice: RuntimeModelChoice) -> String { listsSeveralProviders ? choice.id : choice.model }
+
+    /// The models a delegating agent can mean by a name; more than one when it left out a provider it needed to name.
+    func models(named name: String) -> [RuntimeModelOption] {
+        if let exact = models.first(where: { $0.id == name }) { return [exact] }
+        return models.filter { $0.choice.model == name }
     }
 
     func option(for choice: RuntimeModelChoice) -> RuntimeModelOption? {
@@ -68,28 +96,30 @@ struct RuntimeModelCatalog: Equatable {
     static func hermes(_ payload: [String: Any]) -> Self {
         let provider = nonempty(payload["provider"])
         let defaultModel = nonempty(payload["model"]).map { RuntimeModelChoice(model: $0, provider: provider) }
-        // Stay on the existing provider. Other OAuth providers do not share the
-        // validated read-only refresh guard used by this frontend.
-        let rows = (payload["providers"] as? [[String: Any]] ?? []).filter {
-            $0["slug"] as? String == provider || ($0["aliases"] as? [String] ?? []).contains(provider ?? "")
+        // The frontend lists only providers its read-only sign-in guard can run. The configured one leads.
+        func isConfigured(_ row: [String: Any]) -> Bool {
+            row["slug"] as? String == provider || (row["aliases"] as? [String] ?? []).contains(provider ?? "")
         }
+        let listed = payload["providers"] as? [[String: Any]] ?? []
+        let rows = listed.filter(isConfigured) + listed.filter { !isConfigured($0) }
         var seen = Set<String>()
         let efforts = payload["reasoning_efforts"] as? [String] ?? []
         let models = rows.flatMap { row -> [RuntimeModelOption] in
             let capabilities = row["capabilities"] as? [String: [String: Any]] ?? [:]
+            let slug = isConfigured(row) ? provider : nonempty(row["slug"])
             return (row["models"] as? [String] ?? []).compactMap { name in
-                let choice = RuntimeModelChoice(model: name, provider: provider)
+                let choice = RuntimeModelChoice(model: name, provider: slug)
                 guard choice.hermesSessionValue != nil, seen.insert(choice.id).inserted else { return nil }
                 let caps = capabilities[name] ?? [:]
                 let supported = caps["reasoning"] as? Bool == false ? [] : efforts.filter {
                     ($0 != "none" || caps["can_disable_reasoning"] as? Bool != false)
                         && ($0 != "persistent" || caps["persistent_reasoning"] as? Bool == true)
                 }
-                return RuntimeModelOption(choice: choice, title: name, reasoningEfforts: supported)
+                return RuntimeModelOption(choice: choice, title: name, providerTitle: nonempty(row["name"]) ?? slug, reasoningEfforts: supported)
             }
         }
         return Self(defaultModel: defaultModel, models: models,
-                    note: "Models from your configured Hermes provider. Provider sign-in stays in Hermes.")
+                    note: "Models from the providers you set up in Hermes. Provider sign-in stays in Hermes.")
     }
 
     static func codex(config: [String: Any], rows: [[String: Any]]) -> Self {

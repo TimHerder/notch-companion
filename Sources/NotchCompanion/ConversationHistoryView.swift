@@ -513,6 +513,9 @@ private struct TranscriptMessageView: View, Equatable {
     @ViewBuilder private var drawn: some View {
         if commentary && message.role == "assistant" {
             commentaryBody
+        } else if message.kind == ChatMessage.goalFollowUp {
+            DisclosureLine(title: message.text, expanded: nil, rule: true)
+                .accessibilityElement(children: .combine)
         } else {
             switch PanelTheme.current {
             case .refined:
@@ -635,7 +638,7 @@ private struct TranscriptMessageView: View, Equatable {
             // The session names its harness; only relayed messages carry a label.
             if let label {
                 HStack(spacing: 6) {
-                    Label(label, systemImage: message.kind == ChatMessage.goal ? "scope" : "arrow.triangle.branch").font(.system(size: 11, weight: .semibold))
+                    AgentMessageLabel(label: label, message: message).font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(CompanionStyle.secondary)
                     Spacer(minLength: 0)
                     refinedCopyButton.padding(.vertical, -4)
@@ -686,7 +689,7 @@ private struct TranscriptMessageView: View, Equatable {
         return VStack(alignment: .leading, spacing: 6) {
             if let label = message.agentLabel {
                 HStack(spacing: 6) {
-                    Label(label, systemImage: message.kind == ChatMessage.goal ? "scope" : "arrow.triangle.branch").font(.system(size: 12, weight: .semibold))
+                    AgentMessageLabel(label: label, message: message).font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(CompanionStyle.secondary)
                     Spacer()
                     copyButton.padding(.vertical, -3)
@@ -712,7 +715,7 @@ private struct TranscriptMessageView: View, Equatable {
             // Each entry opens on a ruled log header: who, then when.
             HStack(spacing: 8) {
                 if let label = message.agentLabel {
-                    Label(label, systemImage: message.kind == ChatMessage.goal ? "scope" : "arrow.triangle.branch").font(.system(size: 11.5, weight: .semibold))
+                    AgentMessageLabel(label: label, message: message).font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(CompanionStyle.text)
                 } else if user {
                     Text("You").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(CompanionStyle.secondary)
@@ -860,6 +863,16 @@ private struct TranscriptToolGroup: View, Equatable {
 
 /// A quiet disclosure line: a turning chevron (or a status symbol), a label, and
 /// optionally a rule to the trailing edge.
+/// Who a message the companion sent came from. A goal is the user's own words, so it needs no mark.
+private struct AgentMessageLabel: View {
+    var label: String
+    var message: ChatMessage
+
+    var body: some View {
+        if message.kind == ChatMessage.goal { Text(label) } else { Label(label, systemImage: "arrow.triangle.branch") }
+    }
+}
+
 private struct DisclosureLine: View {
     var title: String
     /// Nil draws a static line without a chevron.
@@ -957,20 +970,9 @@ private struct SessionMarkerRow: View {
     var body: some View {
         let summary = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if message.kind == ChatMessage.goalReached {
-            VStack(alignment: .leading, spacing: PanelTheme.pick(6, 6, 5)) {
-                DisclosureLine(title: "Goal reached", expanded: nil, symbol: ("checkmark.circle", CompanionStyle.color(.finished)), rule: true)
-                if !summary.isEmpty {
-                    Text(summary).font(PanelTheme.pick(CompanionStyle.caption, .system(size: 12), .system(size: 11.5)))
-                        .foregroundStyle(CompanionStyle.secondary).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 14)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(PanelTheme.pick(CompanionStyle.hairline, CompanionStyle.separator, CompanionStyle.ruleStrong)).frame(width: 1)
-                        }
-                        .padding(.leading, 4.5)
-                }
-            }
-            .accessibilityElement(children: .combine)
+            // Its summary is the answer's last paragraph, right above.
+            DisclosureLine(title: message.text, expanded: nil, symbol: ("checkmark.circle", CompanionStyle.color(.finished)), rule: true)
+                .accessibilityElement(children: .combine)
         } else if message.kind == ChatMessage.newSession {
             DisclosureLine(title: "New session", expanded: nil, symbol: ("plus.bubble", CompanionStyle.secondary), rule: true)
                 .accessibilityElement(children: .combine)
@@ -1103,6 +1105,7 @@ final class HistoryScrollCoordinator: ObservableObject {
     private weak var scrollView: NSScrollView?
     private var boundsObserver: NSObjectProtocol?
     private var frameObserver: NSObjectProtocol?
+    private var liveScrollObserver: NSObjectProtocol?
     private var wheelMonitor: Any?
     private var isProgrammatic = false
     private var followIntent = true
@@ -1112,6 +1115,8 @@ final class HistoryScrollCoordinator: ObservableObject {
     private var scrollAction: (() -> Void)?
     private var pendingFollow = false
     private var programmaticGeneration = 0
+    /// The document was resized in this layout pass, where SwiftUI also moves the clip view.
+    private var documentResized = false
 
     func attach(_ scroll: NSScrollView) {
         guard scroll !== scrollView else { return }
@@ -1126,7 +1131,21 @@ final class HistoryScrollCoordinator: ObservableObject {
         }
         if let document = scroll.documentView {
             frameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: document, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { if self?.followIntent == true { self?.scheduleBottom() } }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.documentResized = true
+                    DispatchQueue.main.async { [weak self] in self?.documentResized = false }
+                    if self.followIntent { self.scheduleBottom() }
+                }
+            }
+        }
+        // AppKit posts this for the user's own scrolling only: wheel, trackpad, scroller and the
+        // scroll bar's accessibility value. It stops following even while a follow or a layout runs.
+        liveScrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let scroll = self.scrollView, let document = scroll.documentView,
+                      self.distanceToBottom(scroll: scroll, document: document) > 6 else { return }
+                self.userBeganScrolling()
             }
         }
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
@@ -1151,8 +1170,9 @@ final class HistoryScrollCoordinator: ObservableObject {
     func detach() {
         if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
         if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
+        if let liveScrollObserver { NotificationCenter.default.removeObserver(liveScrollObserver) }
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
-        boundsObserver = nil; frameObserver = nil; scrollView = nil
+        boundsObserver = nil; frameObserver = nil; liveScrollObserver = nil; scrollView = nil
         wheelMonitor = nil
     }
 
@@ -1189,6 +1209,9 @@ final class HistoryScrollCoordinator: ObservableObject {
         let distance = distanceToBottom(scroll: scrollView, document: document)
         let atBottom = distance <= 6
         if !atBottom {
+            // Measuring new rows and folding tool groups move the clip view too. The resize
+            // that came with it has already scheduled the return to the end.
+            guard !documentResized else { return }
             // Stop synchronously before a previously queued follow operation
             // executes. LazyVStack can remeasure while the user scrolls upward.
             setFollowing(false)

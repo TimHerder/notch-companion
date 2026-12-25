@@ -275,10 +275,9 @@ Delegated children have none.
 | Antigravity CLI, OpenCode | None found (installed `agy` and OpenCode 2.0.30). | — |
 | Every other harness | None known. | — |
 
-Every harness therefore runs the **companion loop**, labelled “Goal (Notch
-Companion)” in help:
+Every harness therefore runs the **companion loop**:
 
-- Start goal queues one message (`ChatMessage.goal` kind, label **Goal**)
+- Start queues one message (`ChatMessage.goal` kind, label **Goal**)
   stating the definition of done and asking the agent, when it is fully met, to
   end its final answer with a short summary and a last line containing exactly
   `GOAL COMPLETE`. Every goal message is an ordinary `QueuedSend` delivered by
@@ -470,18 +469,35 @@ shell-only exports, so credentials belong in Hermes's own setup/.env. Static
 credential pools keep native selection and process-local cooldowns but never
 persist changes or admit OAuth grants. Codex access tokens are read from native
 stores, reread after owner renewal and never refreshed here. Supported: native
-API-key providers, named custom endpoints, keyless/local endpoints and read-only
-Hermes Codex OAuth. Declined until a reviewed adapter exists: other OAuth,
-Copilot token exchange, cloud SDK credential chains (Bedrock, Vertex, Entra),
-external-process providers and Codex subprocess transport. That includes
-Hermes's Claude subscription plugin
-(`claude-subscription-directsdk-experimental`): its loopback relay runs inside
-the Hermes process and forwards Claude Code's `Authorization` header itself, so
-this frontend would hold that login's token. It also runs `claude update`, and
-the sandbox denies the login file its Claude Code may need to rewrite. The refusal
-names the provider. Hermes 0.23
+API-key providers, named custom endpoints, keyless/local endpoints, read-only
+Hermes Codex OAuth and Hermes's official Claude subscription plugin. Declined
+until a reviewed adapter exists: other OAuth, Copilot token exchange, cloud SDK
+credential chains (Bedrock, Vertex, Entra), other external-process providers and
+Codex subprocess transport. The refusal names the provider.
+
+The Claude plugin (`claude-subscription-directsdk-experimental`) runs the user's
+own Claude Code for each request. Claude Code stays the owner of its login: it
+reads, renews and saves it, and the sandbox lets only a program signed as
+`com.anthropic.claude-code` write `~/.claude/.credentials.json` and
+`~/.claude.json`. The plugin probes `claude` when it is imported and when it
+lists models, so its program is verified first: before any plugin loads, and
+after every profile reload, the guard pins the plugin's own command setting in
+this process to a Claude Code whose Anthropic signature `codesign` verifies (the
+user's configured one, else `claude` on the path), or to `/usr/bin/false` when
+there is none. In this process every
+direct start of `claude` is checked again, by file identity, so a replaced or
+updated program is verified before it runs. The same step forces
+`DISABLE_AUTOUPDATER`, so the plugin never runs `claude update` whatever the
+profile's `.env` says. Neither changes the profile. Under `plugins.isolation:
+host` Hermes first imports a plugin in a throwaway interpreter whose environment
+it builds from scratch, so both settings are added to every Python helper this
+process starts; Hermes itself cannot run this provider in that mode, and the
+refusal says so. Logins the user named in
+Hermes's credential pool are kept (never one with a refresh grant). As in Hermes itself, the
+plugin's loopback relay passes each request's `Authorization` header through the
+Hermes process; the companion neither reads nor stores it. Hermes 0.23
 builds move Copilot and similar logins into provider plugins. A plugin that
-fills Hermes's credential or refresh hooks, or any added plugin that isn't
+fills Hermes's credential or refresh hooks, or any other added plugin that isn't
 API-key based, is registered as an inert entry without its callbacks; this also
 covers plugins loaded or updated later. Other API-key plugins work as installed.
 Plugin OAuth token requests and Nous guest logins are refused at their origin.
@@ -682,8 +698,12 @@ their native effort.
 - **Hermes:** `model.options`, with the launcher adding the installed
   `VALID_REASONING_EFFORTS` and honoring per-model reasoning capabilities;
   `persistent` is offered only on a model flagged `persistent_reasoning`.
-  Choices are restricted to the configured provider, which is pinned explicitly
-  (bare names can auto-route to an unauthenticated aggregator). Before
+  It lists every provider the user set up in Hermes that the authentication guard
+  can run, the configured one first; the launcher leaves the others out. The
+  chosen provider is always pinned explicitly
+  (bare names can auto-route to an unauthenticated aggregator). Hermes answers
+  from saved lists and completes them behind, so opening the picker reads again;
+  Refresh makes it ask each provider. Before
   switching, poll `session.activate` with `omit_messages` until `info` is not
   lazy (30-second bound) so the deferred default build cannot overwrite the
   choice. Apply with session-scoped `config.set` (`model`, then `reasoning`),
@@ -888,7 +908,7 @@ of its native subagents is `capability_denied`. Tokens expire after 24 hours
 unused unless the session is busy, and are revoked when the session's process is
 released (`session.disconnected`, route/app disconnect, deletion), its launch
 fails, or its installation reports it cannot host (`hosts_delegation: false`,
-OpenCode 1.x). Reopening reuses a live token. **Cross-agent delegation** in Settings
+OpenCode 1.x). Reopening reuses a live token. **Let agents work together** in Settings
 (default on) controls injection for new launches; while off, calls fail with
 `capability_denied`.
 
@@ -896,7 +916,7 @@ OpenCode 1.x). Reopening reuses a live token. **Cross-agent delegation** in Sett
 
 | Tool | Behavior |
 | --- | --- |
-| `orchestrator_capabilities {search?}` | Caller's runtime, model and mode (`runtimeMode`/`interactionMode`); every ready harness plus the caller's, with up to 12 models (50 with `search`), efforts, `runtimeModes`, `canRunChildTask` and constraints; `maxBatchThreads: 20`. Catalogs load as explicit model requests. |
+| `orchestrator_capabilities {search?}` | Caller's runtime, model and mode (`runtimeMode`/`interactionMode`); every ready harness plus the caller's, with up to 12 models (50 with `search`; where a harness lists several providers each ID is `provider:model`, since they can share names, and `delegate_task` refuses a bare name that several offer), efforts, `runtimeModes`, `canRunChildTask` and constraints; `maxBatchThreads: 20`. Catalogs load as explicit model requests. |
 | `delegate_task` | `{task ≤120,000, target{runtime, model?, options{effort}?}, title?, role?, isolation: shared\|worktree, mode: async\|wait, timeoutMs?, clientRequestId? ≤256, runtimeMode?, interactionMode?}` → `{taskId, childSessionId, runtime, model, title, status, workState, summary, hasPendingQuestion, pendingApproval, waitTimedOut, next?}`. `parent_not_active` unless the caller's turn is live. |
 | `task_status {taskId}` | Same shape, caller's tasks only (`task_not_found`). A settled result read here is acknowledged and will not wake. |
 | `task_cancel {taskId}` | Stops the child's subtree depth-first, drops its wake and agents' queued messages, and pauses the user's own. |
@@ -1050,7 +1070,7 @@ then says its children cannot delegate:
 
 ### Outside MCP clients
 
-Settings → **Outside MCP clients** (default off) lets MCP clients outside the
+Settings → **Let other apps use your sessions** (default off) lets MCP clients outside the
 app use the same server with a token the user creates in Settings. While off,
 no outside token is accepted and the port is OS-chosen as before; turning it
 off closes their open requests. While on, the server starts at launch on the
@@ -1060,7 +1080,7 @@ Settings flags a port that differs from the one the user last saw.
 Each token (32 random bytes, base64url) is shown once. Only its SHA-256 is
 kept, with its name, creation and last use (saved at most once a minute), in
 preferences; every saved hash is compared in constant time. Tokens survive
-restart, are independent of session tokens, and the Cross-agent delegation
+restart, are independent of session tokens, and the Let agents work together
 switch does not affect them. Revoking one deletes it and closes that client's
 open requests.
 

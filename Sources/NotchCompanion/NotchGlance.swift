@@ -206,7 +206,7 @@ enum SessionDigest {
             !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.questions != nil
         }) else { return "" }
         if message.role == "assistant", let question = message.questions?.first { return "Asks: " + oneLine(question.title) }
-        if message.role == "user" { return oneLine(String(message.text.prefix(400))) }
+        if message.role == "user" { return oneLine(String(message.shown(completesGoal: false).text.prefix(400))) }
         // Delivered files read as "Sent report.pdf", never as raw MEDIA: tags.
         return plainText(String(MessageContent.preview(message.text).prefix(400)))
     }
@@ -215,7 +215,9 @@ enum SessionDigest {
     static func answer(_ session: CompanionSession) -> String {
         var turn = session
         let start = session.messages.lastIndex(where: { $0.role == "user" && SessionHistory.isVisibleConversation($0) }) ?? -1
+        let goalAnswers = session.goalAnswerIDs
         turn.messages = session.messages.suffix(from: start + 1).filter { $0.role == "assistant" }
+            .map { $0.shown(completesGoal: goalAnswers.contains($0.id)) }
         return preview(turn)
     }
 

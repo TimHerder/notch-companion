@@ -404,9 +404,9 @@ extension AppModel {
             if !modeAllowed { constraints.append("It has no permission mode within yours, so it cannot run your child tasks.") }
             if !hostsDelegation(delegationCatalogKey(runtime, parent: parent).route) { constraints.append("Its children cannot delegate further.") }
             return ["runtime": runtime.rawValue, "displayName": runtime.title,
-                    "defaultModel": catalog?.defaultModel?.model as Any? ?? NSNull(),
+                    "defaultModel": catalog.flatMap { $0.defaultModel.map($0.delegationName) } as Any? ?? NSNull(),
                     "models": models.prefix(limit).map { option -> [String: Any] in
-                        var row: [String: Any] = ["id": option.choice.model]
+                        var row: [String: Any] = ["id": catalog?.delegationName(option.choice) ?? option.choice.model]
                         if option.title != option.choice.model { row["label"] = option.title }
                         if !option.reasoningEfforts.isEmpty { row["options"] = [["id": "effort", "values": option.reasoningEfforts]] }
                         return row
@@ -483,8 +483,12 @@ extension AppModel {
         if let model = target["model"] as? String, !model.isEmpty {
             let key = delegationCatalogKey(runtime, parent: parent)
             if modelCatalogs[key] == nil { await loadModels(for: key) }
-            guard let option = modelCatalogs[key]?.models.first(where: { $0.choice.model == model || $0.choice.id == model }) else {
+            let named = modelCatalogs[key]?.models(named: model) ?? []
+            guard let option = named.first else {
                 throw DelegationFailure("model_unavailable", "\(runtime.title) does not offer \(model) here. Call orchestrator_capabilities for its models.")
+            }
+            guard named.count == 1 else {
+                throw DelegationFailure("invalid_request", "Several providers offer \(model). Name one: \(named.map(\.id).joined(separator: ", ")).")
             }
             choice = option.choice
             if let effort = (target["options"] as? [String: Any])?["effort"] as? String {

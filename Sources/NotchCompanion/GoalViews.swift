@@ -1,21 +1,21 @@
 import SwiftUI
 
-/// The Goal control's label in the row under the composer: “Goal”, “Goal · 3/10”, or paused.
+/// The Goal control's label in the row under the composer: “Goal”, “Goal · 3 of 10”, or paused.
 struct GoalButtonLabel: View {
     var goal: SessionGoal?
 
     var body: some View {
-        let glyph = Image(systemName: "scope").font(.system(size: PanelTheme.pick(10.5, 11, 10)))
-        let title = goal.map { "Goal · \($0.progress)" + ($0.isActive ? "" : " · Paused") } ?? "Goal"
+        let title = goal.map { $0.isActive ? "Goal · \($0.turns) of \($0.limit)" : "Goal · Paused" } ?? "Goal"
+        // Only a tight row needs the glyph, in place of the words.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: PanelTheme.pick(5, 5, 6)) { glyph; Text(title).lineLimit(1).monospacedDigit() }
-            glyph
+            Text(title).lineLimit(1).monospacedDigit()
+            Image(systemName: "scope").font(.system(size: PanelTheme.pick(10.5, 11, 10)))
         }
         .foregroundStyle(CompanionStyle.secondary)
     }
 }
 
-/// The bounded Goal overlay: a definition of done and a turn cap, then Pause, Resume, Edit and Clear.
+/// The bounded Goal overlay: what done means and how many turns it may take, then how far it is.
 struct GoalPanel: View {
     @ObservedObject var model: AppModel
     var session: CompanionSession
@@ -23,6 +23,7 @@ struct GoalPanel: View {
     @State private var editing: Bool
     @State private var objective: String
     @State private var cap: Int
+    @FocusState private var writing: Bool
 
     init(model: AppModel, session: CompanionSession, close: @escaping () -> Void) {
         self.model = model
@@ -33,58 +34,51 @@ struct GoalPanel: View {
         _cap = State(initialValue: session.goal?.cap ?? SessionGoal.defaultCap)
     }
 
-    static let help = "Goal (Notch Companion): after each turn the companion asks the agent to continue until its answer ends with GOAL COMPLETE, the turn cap is reached, or you stop it."
+    static let help = "Set a goal and the agent keeps working, turn after turn, until it is done"
 
     var body: some View {
-        let theme = PanelTheme.current
-        VStack(alignment: .leading, spacing: 10) {
-            header
+        Group {
             if editing || session.goal == nil { form } else if let goal = session.goal { status(goal) }
         }
-        .font(PanelTheme.pick(CompanionStyle.caption, .system(size: 11.5), .system(size: 11)))
+        .font(.system(size: 11.5))
         .foregroundStyle(CompanionStyle.secondary)
-        .padding(theme == .instrument ? 10 : 12)
+        .padding(14)
         .onChange(of: session.goal == nil) { _, cleared in if cleared { editing = true; objective = ""; cap = SessionGoal.defaultCap } }
     }
 
-    @ViewBuilder private var header: some View {
-        let close = QuietIconButton(symbol: "xmark", label: "Close goal", size: 18, action: self.close)
-        if PanelTheme.current == .instrument {
-            RuleLabel(title: "Goal") { close }.accessibilityAddTraits(.isHeader)
-        } else {
-            HStack(spacing: 6) {
-                Text("Goal").font(.system(size: PanelTheme.pick(11, 12, 11), weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("Notch Companion").foregroundStyle(CompanionStyle.tertiary)
-                Spacer(minLength: 0)
-                close
-            }
-            .help(Self.help)
+    private func header(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(CompanionStyle.text)
+                .lineLimit(1).monospacedDigit().accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            QuietIconButton(symbol: "xmark", label: "Close goal", size: 18, action: close)
         }
     }
 
     private var form: some View {
         let ready = !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 8) {
-            TextField("Definition of done", text: $objective, axis: .vertical)
+        let new = session.goal == nil
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                header(new ? "Set a goal" : "Edit goal")
+                Text(new ? "The agent keeps working until this is done." : "The agent reads the change with its next turn.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            TextField("For example: every test passes on a clean checkout", text: $objective, axis: .vertical)
                 .gitField(lines: 3...6)
                 .foregroundStyle(CompanionStyle.text)
-                .accessibilityLabel("Definition of done")
-            HStack(spacing: 8) {
-                Text("Turn cap")
-                Spacer(minLength: 0)
-                Text("\(cap)").monospacedDigit().foregroundStyle(CompanionStyle.text)
-                Stepper("Turn cap", value: $cap, in: SessionGoal.caps).labelsHidden().controlSize(.small)
-            }
-            .accessibilityElement(children: .combine)
+                .focused($writing)
+                .accessibilityLabel("What done means")
             HStack(spacing: 6) {
+                Text("Stop after")
+                NotchStepper(value: $cap, range: SessionGoal.caps, label: "Stop after") { "\($0) \($0 == 1 ? "turn" : "turns")" }
                 Spacer(minLength: 0)
-                if session.goal != nil {
+                if !new {
                     Button("Cancel") { editing = false; objective = session.goal?.objective ?? ""; cap = session.goal?.cap ?? cap }
                         .buttonStyle(NotchPillButtonStyle(small: true))
                 }
-                Button(session.goal == nil ? "Start goal" : "Save") {
-                    if session.goal == nil {
+                Button(new ? "Start" : "Save") {
+                    if new {
                         model.startGoal(session.id, objective: objective, cap: cap)
                         close()
                     } else {
@@ -93,17 +87,28 @@ struct GoalPanel: View {
                     }
                 }
                 .buttonStyle(NotchPillButtonStyle(prominent: true, small: true)).disabled(!ready)
-                .help(session.goal == nil ? Self.help : "The next follow-up states the new definition")
             }
         }
+        .onAppear { writing = true }
     }
 
     private func status(_ goal: SessionGoal) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(goal.objective).foregroundStyle(CompanionStyle.text).lineLimit(5).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 12) {
+            header("Goal")
+            Text(goal.objective).font(.system(size: 12.5)).foregroundStyle(CompanionStyle.text).lineLimit(5).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(goal.pauseText ?? "Turn \(goal.turns) of \(goal.limit)").monospacedDigit()
-                .foregroundStyle(goal.pause == .cap || goal.pause == .limit ? CompanionStyle.amber : CompanionStyle.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                GoalBar(goal: goal)
+                HStack(spacing: 8) {
+                    if let reason = goal.pauseReason {
+                        Text(reason).foregroundStyle(goal.pause == .cap || goal.pause == .limit ? CompanionStyle.amber : CompanionStyle.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Text("Turn \(goal.turns) of \(goal.limit)").monospacedDigit()
+                }
+                .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
             HStack(spacing: 6) {
                 if goal.isActive {
                     Button("Pause") { model.pauseGoal(session.id) }.buttonStyle(NotchPillButtonStyle(small: true))
@@ -113,9 +118,28 @@ struct GoalPanel: View {
                 }
                 Button("Edit") { editing = true; objective = goal.objective; cap = goal.cap }.buttonStyle(NotchPillButtonStyle(small: true))
                 Spacer(minLength: 0)
-                Button("Clear") { model.clearGoal(session.id) }.buttonStyle(NotchTextButtonStyle())
+                Button("Remove") { model.clearGoal(session.id) }.buttonStyle(NotchTextButtonStyle())
                     .help("Ends the goal; the conversation stays")
             }
         }
+    }
+}
+
+/// How much of the goal's turn limit is used.
+private struct GoalBar: View {
+    var goal: SessionGoal
+
+    var body: some View {
+        let used = min(1, Double(goal.turns) / Double(max(1, goal.limit)))
+        let shape = RoundedRectangle(cornerRadius: PanelTheme.pick(1.5, 1.5, 0), style: .continuous)
+        shape.fill(Color.white.opacity(0.1))
+            .overlay(alignment: .leading) {
+                GeometryReader { area in
+                    shape.fill(goal.isActive ? CompanionStyle.accent : goal.pause == .cap || goal.pause == .limit ? CompanionStyle.amber : CompanionStyle.secondary)
+                        .frame(width: area.size.width * used)
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
     }
 }

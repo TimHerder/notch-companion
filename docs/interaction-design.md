@@ -631,8 +631,8 @@ drop opens its session).
   quiet selectable text on the same leading rule as a turn's work.
   **New session** (with its glyph, no chevron) marks where [Start fresh](#composer-model-controls)
   opened a new native session; everything above it stays. **Goal reached**
-  (a check in the done colour) ends a [goal](#conversation-usability-and-session-management),
-  with the agent's summary always shown beneath it on the same leading rule.
+  (a check in the done colour) ends a [goal](#conversation-usability-and-session-management);
+  the agent's summary is the answer's last paragraph right above it.
 - A turn that ended before writing any text has no answer: its work stays open
   under its header. A turn's own failure or stop names it, “Failed after 1:03”
   or “Stopped after 12s”, on that header or on the fold above whatever text it
@@ -665,7 +665,9 @@ drop opens its session).
   limit-stopped turn's reset reads, which follows the day and the time zone.
 - Input and approval requests never rotate out with ordinary activity rows.
 - Scrolling up stops following new content until the user returns with
-  **Jump to latest** or scrolls to the end.
+  **Jump to latest** or scrolls to the end. It stops at once, also while text
+  streams. Layout never stops it: new rows being measured, tool rows arriving
+  and finished groups folding keep a running conversation at its end.
 - Each session has its own scroll view, opened at its end (a bottom initial
   offset). Reusing one across sessions, or scrolling a new one down from the
   top, can blank a lazy transcript whose unfolded turns are taller than the view.
@@ -883,9 +885,16 @@ position are remembered (`FullSessionWindow`).
   most 820 points wide; Settings, Usage and Scheduled use 620.
 - Settings heads its groups in every design (Instrument words three
   differently): Sessions, Composer, Work (delegation, resuming at resets,
-  outside clients), Notch, General and Agents. An agent's row shows its
+  other apps), Notch, General and Agents. An agent's row shows its
   default model and provider on one line, stacked where the sidebar is narrow;
   where that default comes from is its tooltip.
+- **What a setting does.** Every setting that is not plain from its name has an
+  explanation in everyday words. Resting the pointer on its row for about half a
+  second shows it in a small bubble over the page, under the row (above it near
+  the page's end); an info mark appears beside the name meanwhile, so a resting
+  page carries no marks. VoiceOver speaks it as the row's hint. Elsewhere help
+  texts are ordinary tooltips, which the notch panel shows although the app is
+  never active.
 - Settings opens in the main pane from a **Settings** row at the foot of the
   252-point sidebar, with **Scheduled** above it and **Usage** between them
   when **Show usage** is on.
@@ -1115,8 +1124,8 @@ identify selection.
   (yours, a wake, another session's, or one found in native history when the
   session reopens), Stop is pressed, or Start fresh opens a new native session;
   a session reopened without complete native history (Claude Code, Pi) drops it
-  with a notice rather than guess. A send that fails is not retried. Settings → **Resume automatically after
-  limit resets** (off by default) schedules it for every limit-stopped turn.
+  with a notice rather than guess. A send that fails is not retried. Settings → **Continue after a
+  usage limit** (off by default) schedules it for every limit-stopped turn.
   The limit's own notice (Claude Code, Codex) leaves once a turn starts again in
   the session it stopped, whether by a resume, **Continue** or a wake. It stays
   when that send fails (a failed resume puts its reason there instead) and when
@@ -1128,8 +1137,11 @@ identify selection.
   queued or a goal is set (it has its own Resume), for Legacy Hermes, and where
   a known reset offers Resume at reset instead. A send the harness refused
   returns to the composer, so it leaves no turn to continue.
-- **Goals.** Goal messages (start and each follow-up) are transcript rows
-  labelled **Goal** with a scope glyph, like a relayed message; they never
+- **Goals.** The first goal message is a card labelled **Goal** holding only the
+  goal; each follow-up is a quiet rule line, **Continuing toward the goal**. What
+  the companion adds for the agent (its instructions, and `GOAL COMPLETE` in the
+  answer that completed the goal) is never shown, copied, quoted or found by a
+  search; the saved history keeps it. Goal messages never
   appear among the queued rows above the field. A goal continues after each
   finished turn until the answer ends with `GOAL COMPLETE` (a Goal reached
   row), and pauses on Stop, a failed turn, a usage limit (Resume at reset may
@@ -1400,8 +1412,9 @@ and drops with the effort. A long name truncates within the row; it
 never collapses to a lone “…”.
 
 The model picker is a bounded overlay rising from the row with an inset **Search
-models…** field, refresh and Close. Search filters by name or ID without
-changing selection. Choosing a model with efforts keeps the picker open for
+models…** field, refresh and Close. Search filters by name, ID or provider
+without changing selection. A catalog with several providers lists each one's
+models under its name, and the list opens at the model in use. Choosing a model with efforts keeps the picker open for
 **Reasoning effort**; the section is omitted when unsupported. Below the effort
 chips, a model that offers Ultracode adds a lavender **Ultracode** row with a
 switch; it keeps its state across efforts and models that offer it, and **Use
@@ -1443,19 +1456,21 @@ composer or transcript.
 **Goal** sits after the permission mode in the same row for a top-level
 session of a supported harness (not Legacy Hermes, delegated children or side
 chats), so the row shows on the session page whenever Goal is offered. It reads
-**Goal** with a scope glyph, **Goal · 3/10** (turns sent of those allowed) while
-one is active, and **Goal · 3/10 · Paused**; only the glyph stays when the row
-is tight. Its help names it “Goal (Notch Companion)”, since no harness's native
-goal is driven ([runtime contract](backend-runtime.md#goals)). It opens a
-bounded overlay from the row's leading edge, like the permission chooser: a
-**Goal · Notch Companion** header with Close; without a goal a **Definition of
-done** field (three to six lines), a **Turn cap** stepper (default 10, 1–50) and
-**Start goal**, which closes it and sends the first Goal message (after the
-current turn when one is running). With a goal it shows the definition, “Turn 3
-of 10” or why it paused (amber at the cap or a usage limit), then **Pause** or
-**Resume** (**Continue for 10 more** at the cap), **Edit** (the same form with
-Save and Cancel; the next follow-up states the new definition) and a quiet
-**Clear**. Opening it closes the other overlays, and it dismisses like them.
+**Goal**, **Goal · 3 of 10** (turns sent of those allowed) while
+one is active, and **Goal · Paused**; only a scope glyph stays when the row
+is tight. No harness's native goal is driven
+([runtime contract](backend-runtime.md#goals)). It opens a
+bounded overlay from the row's leading edge, like the permission chooser.
+Without a goal it is **Set a goal**, one line saying what a goal does, a field
+(three to six lines, with an example) that takes the keyboard, **Stop after**
+with a minus, the turns (default 10, 1–50) and a plus, and **Start**, which
+closes it and sends the first Goal message (after the
+current turn when one is running). With a goal it shows the goal, a thin bar of
+the turns used over “Turn 3 of 10” and, when paused, why (amber at the limit or
+a usage limit), then **Pause** or
+**Resume** (**Continue for 10 more** at the limit), **Edit** (the same form with
+Save and Cancel; the next follow-up states the new goal) and a quiet
+**Remove**. Opening it closes the other overlays, and it dismisses like them.
 
 Clicking outside the runtime picker, model picker or context bubble dismisses
 it in both surfaces, including clicks in another window or app, and the click
@@ -1465,7 +1480,7 @@ toggle on click. Closing removes the click monitoring.
 
 ## Permission modes
 
-An optional control (icon and mode name) at the left of the row under the
+An optional control (the mode's name, or only its glyph in a tight row) at the left of the row under the
 composer's field sets how much the agent may do unasked in this conversation: **Default
 permissions** (the harness's own settings), **Ask**, **Auto-edit**, **Auto**
 (Claude Code only), **Plan**, **Full access**. Off by default behind **Show permission modes**; shown only
@@ -1473,7 +1488,8 @@ for harnesses that map at least one mode, listing only those
 ([runtime mappings](backend-runtime.md#permission-modes)).
 
 - The chooser is a bounded overlay like the model picker, one row per mode with
-  a short description and a checkmark. Opening it closes the model picker and
+  its name, a short description and a checkmark, and no glyphs; only **Full
+  access** is tinted (amber). Choosing one closes it. Opening it closes the model picker and
   context bubble; outside clicks, a session change, the session getting busy
   or collapse dismiss it.
 - The choice is saved with the conversation and applies to the next message.
@@ -1482,7 +1498,7 @@ for harnesses that map at least one mode, listing only those
 - When the harness reports its own mode (`profile_permission_mode`; Claude Code
   only for now: the mode the process opened in, or the one Default last
   restored), Default permissions names it: the control reads
-  **Default · Full access** with that mode's glyph, and the chooser row reads
+  **Default · Full access**, and the chooser's **Default** row reads
   “Uses Claude Code's own settings: Full access”. Otherwise it stays
   **Default permissions**, “Uses … own settings”.
 - **Auto** is Claude Code's own mode: Claude, instead of you, checks actions
@@ -1748,9 +1764,9 @@ session inside its parent; notch silhouette and bounds are unchanged.
   Delegated a child task”, “Get / Getting / Got delegated task status”, and so
   on. While a turn waits on a delegation `wait`, the header's status dot reads
   **Waiting on a child** (tooltip and spoken title).
-- **Settings.** **Cross-agent delegation** (default on) lets sessions of every
+- **Settings.** **Let agents work together** (default on) lets sessions of every
   harness (OpenCode from 2.0) opened afterwards delegate.
-- **Outside MCP clients** (Settings, below Cross-agent delegation; default off)
+- **Let other apps use your sessions** (Settings → Work; default off)
   lets MCP clients on this Mac read sessions and send to them
   ([runtime contract](backend-runtime.md#outside-mcp-clients)). While on, a
   caption block under the switch shows the endpoint URL with **Copy URL**; when

@@ -69,8 +69,8 @@ def validate_profile_environment(profile):
     os.environ["HERMES_HOME"] = str(profile)
 
 
-def load_profile_environment(source, profile):
-    """Keep native provider settings and process-owned transport auth on reload."""
+def load_profile_environment(source, profile, pin):
+    """Keep native provider settings and process-owned transport auth on reload; `pin` sets what a profile may not change."""
     from hermes_cli import env_loader
     original = env_loader.load_hermes_dotenv
     session_token = os.environ["HERMES_DASHBOARD_SESSION_TOKEN"]
@@ -80,6 +80,7 @@ def load_profile_environment(source, profile):
         if requested and Path(requested).resolve() != profile:
             raise FrontendConfigurationError("The shared Hermes frontend cannot load a different profile's environment.")
         result = original(*args, **kwargs)
+        pin()
         validate_profile_environment(profile)
         # main.py and hot reload call this again. A saved dashboard token must
         # never replace the parent's private process-only credential.
@@ -90,8 +91,8 @@ def load_profile_environment(source, profile):
     load(hermes_home=profile, project_env=source / ".env")
 
 
-def install_reasoning_catalog():
-    """Expose the installed runtime's effort vocabulary alongside its model catalog."""
+def install_model_catalog(runs):
+    """Add the installed runtime's effort vocabulary and leave out providers this frontend refuses to run."""
     from hermes_cli import inventory
     import hermes_constants
     efforts = getattr(hermes_constants, "VALID_REASONING_EFFORTS", ())
@@ -99,7 +100,9 @@ def install_reasoning_catalog():
 
     def options(*args, **kwargs):
         payload = original(*args, **kwargs)
-        return {**payload, "reasoning_efforts": ["none", *efforts] if efforts else []}
+        # A provider the user defined has no registry entry; its credentials are checked when it is chosen.
+        rows = [row for row in payload.get("providers") or () if row.get("is_user_defined") or runs(row.get("slug"))]
+        return {**payload, "providers": rows, "reasoning_efforts": ["none", *efforts] if efforts else []}
 
     inventory.build_model_options_payload = options
 
@@ -394,11 +397,11 @@ def main():
             raise FrontendConfigurationError("The installed Hermes authentication interfaces are incompatible with this companion version. Update Hermes or the companion, then reconnect.") from None
         # Match native startup: profile .env wins over stale shell exports;
         # project .env is only its normal fallback. No credentials are copied.
-        load_profile_environment(source, profile)
+        load_profile_environment(source, profile, guard.pin_claude_code)
         from hermes_cli.dashboard_auth.prefix import resolve_public_url
         validate_public_dashboard(resolve_public_url())
         arguments = frontend_arguments(profile)
-        install_reasoning_catalog()
+        install_model_catalog(resolve_provider.runs)
         install_surface_hint()
         keep_sessions_in_process()
         try:

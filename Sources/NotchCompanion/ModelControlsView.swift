@@ -49,7 +49,8 @@ struct ModelControlsView: View {
             let modelLabel = modelTitle ?? "Runtime default"
             let shortModel = modelTitle == nil || modelLabel.count <= 12
             // The row under the composer's field: permissions at the left, model and context at the right.
-            HStack(spacing: 4) {
+            // Refined's controls carry their own padding; the others are bare words.
+            HStack(spacing: PanelTheme.pick(4, 14, 14)) {
                 if model.showPermissionModes && !modes.isEmpty {
                     Button {
                         choosingPermissions.toggle()
@@ -57,30 +58,10 @@ struct ModelControlsView: View {
                         if choosingPermissions, session.capabilities.supportedPermissionModes.contains(.auto) { Task { await model.loadModels(for: key) } }
                         choosingModel = false; showingContext = false; choosingGoal = false
                     } label: {
-                        // In a tight row the mode keeps its glyph; its name stays in help and VoiceOver.
-                        let glyph = Image(systemName: session.effectivePermissionMode?.symbol ?? "shield")
-                        Group {
-                            switch theme {
-                            case .refined:
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: 5) { glyph; Text(permissionTitle).lineLimit(1) }
-                                    glyph
-                                }
-                            case .tahoe:
-                                // The glyph takes the label's color explicitly; inherited, Full access drew it white.
-                                let tinted = glyph.symbolRenderingMode(.monochrome)
-                                    .foregroundStyle(fullAccess ? CompanionStyle.amber : CompanionStyle.secondary)
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: 5) { tinted; Text(permissionTitle).lineLimit(1) }
-                                    tinted
-                                }
-                            case .instrument:
-                                let small = glyph.font(.system(size: 10))
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: 6) { small; Text(permissionTitle).lineLimit(1) }
-                                    small
-                                }
-                            }
+                        // Only a tight row needs the glyph, in place of the name, which stays in help and VoiceOver.
+                        ViewThatFits(in: .horizontal) {
+                            Text(permissionTitle).lineLimit(1)
+                            Image(systemName: session.effectivePermissionMode?.symbol ?? "shield").symbolRenderingMode(.monochrome)
                         }
                         .foregroundStyle(fullAccess ? CompanionStyle.amber : CompanionStyle.secondary)
                     }
@@ -108,6 +89,8 @@ struct ModelControlsView: View {
                 if model.showModelPicker {
                     Button {
                         choosingModel.toggle()
+                        // Hermes answers from saved lists at first and completes them behind.
+                        if choosingModel, session.runtime == .hermes { Task { await model.loadModels(for: key, reread: true) } }
                         showingContext = false; choosingPermissions = false; choosingGoal = false
                     } label: {
                         switch theme {
@@ -256,7 +239,7 @@ struct ModelControlsView: View {
             .overlay(alignment: .bottomLeading) {
                 if choosingPermissions && model.showPermissionModes {
                     permissionChoices(session: session, modes: modes)
-                        .frame(width: PanelTheme.pick(320, 320, 364))
+                        .frame(width: 300)
                         .fixedSize(horizontal: false, vertical: true)
                         .popupSurface()
                         .background(PopupDismissalRegion(monitor: popupDismissal))
@@ -266,7 +249,7 @@ struct ModelControlsView: View {
             .overlay(alignment: .bottomLeading) {
                 if choosingGoal && model.offersGoal(session) {
                     GoalPanel(model: model, session: session) { choosingGoal = false }
-                        .frame(width: PanelTheme.pick(320, 320, 340))
+                        .frame(width: 320)
                         .fixedSize(horizontal: false, vertical: true)
                         .popupSurface()
                         .background(PopupDismissalRegion(monitor: popupDismissal))
@@ -376,116 +359,50 @@ struct ModelControlsView: View {
         }
     }
 
-    @ViewBuilder
+    /// Words only: the modes differ in what they allow, which no row of glyphs says.
     private func permissionChoices(session: CompanionSession, modes: [PermissionMode]) -> some View {
-        let options = [PermissionMode?.none] + modes.map(Optional.some)
-        switch PanelTheme.current {
-        case .refined:
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text("Permissions for your next message").font(.system(size: 12, weight: .semibold))
-                    Spacer(minLength: 0)
-                    QuietIconButton(symbol: "xmark", label: "Close permission modes", size: 22) { choosingPermissions = false }
-                }
-                .padding(.leading, 10)
-                ForEach(options, id: \.self) { mode in
-                    Button {
-                        model.setPermissionMode(mode, for: session.id)
-                        choosingPermissions = false
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: mode?.symbol ?? "shield").font(.system(size: 13)).frame(width: 18)
-                                .foregroundStyle(mode == .fullAccess ? CompanionStyle.amber : CompanionStyle.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(mode?.title ?? "Default permissions").font(.system(size: 12, weight: .medium))
-                                Text(mode?.detail ?? session.defaultPermissionDetail)
-                                    .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.tertiary)
-                            }
-                            Spacer(minLength: 0)
-                            if session.permissionMode == mode { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)) }
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(NotchRowButtonStyle(selected: session.permissionMode == mode, cornerRadius: 8))
-                    .accessibilityLabel(mode?.title ?? "Default permissions")
-                    .accessibilityAddTraits(session.permissionMode == mode ? .isSelected : [])
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if PanelTheme.current == .instrument { Text("Permissions").microLabel(9.5, weight: .semibold) }
+                else { Text("Permissions").font(.system(size: 11, weight: .medium)) }
             }
-            .padding(8)
-            .disabled(!model.canChangePermissionMode(session.id))
-        case .tahoe:
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Permissions for your next message").font(.system(size: 12, weight: .semibold)).foregroundStyle(CompanionStyle.secondary)
-                    Spacer(minLength: 0)
-                    QuietIconButton(symbol: "xmark", label: "Close permission modes", size: 22) { choosingPermissions = false }
-                }.padding(.leading, 8).padding(.bottom, 2)
-                ForEach(options, id: \.self) { mode in
-                    Button {
-                        model.setPermissionMode(mode, for: session.id)
-                        choosingPermissions = false
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: mode?.symbol ?? "shield").font(.system(size: 14)).symbolRenderingMode(.hierarchical)
-                                .frame(width: 20)
+            .foregroundStyle(CompanionStyle.secondary)
+            .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
+            ForEach([PermissionMode?.none] + modes.map(Optional.some), id: \.self) { mode in
+                let chosen = session.permissionMode == mode
+                let title = mode?.title ?? "Default"
+                Button {
+                    model.setPermissionMode(mode, for: session.id)
+                    choosingPermissions = false
+                } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(title).font(.system(size: 12.5, weight: PanelTheme.pick(.medium, .regular, .medium)))
                                 .foregroundStyle(mode == .fullAccess ? CompanionStyle.amber : CompanionStyle.text)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(mode?.title ?? "Default permissions").font(.system(size: 13))
-                                    .foregroundStyle(mode == .fullAccess ? CompanionStyle.amber : CompanionStyle.text)
-                                Text(mode?.detail ?? session.defaultPermissionDetail)
-                                    .font(.system(size: 11)).foregroundStyle(CompanionStyle.secondary)
-                            }
-                            Spacer(minLength: 0)
-                            if session.permissionMode == mode { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(CompanionStyle.accent) }
+                            Text(mode?.detail ?? session.defaultPermissionDetail).font(.system(size: 11))
+                                .foregroundStyle(PanelTheme.pick(CompanionStyle.tertiary, CompanionStyle.secondary, CompanionStyle.secondary))
+                                .lineLimit(1)
                         }
-                        .padding(.horizontal, 8).frame(height: 44)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(NotchRowButtonStyle(cornerRadius: 8))
-                    .accessibilityLabel(mode?.title ?? "Default permissions")
-                    .accessibilityAddTraits(session.permissionMode == mode ? .isSelected : [])
-                }
-            }
-            .padding(6)
-            .disabled(!model.canChangePermissionMode(session.id))
-        case .instrument:
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Permissions · next message").microLabel(9.5, weight: .semibold).foregroundStyle(CompanionStyle.secondary)
-                    Spacer(minLength: 0)
-                    QuietIconButton(symbol: "xmark", label: "Close permission modes", size: 22) { choosingPermissions = false }
-                }
-                .padding(.bottom, 4)
-                ForEach(options, id: \.self) { mode in
-                    let chosen = session.permissionMode == mode
-                    Button {
-                        model.setPermissionMode(mode, for: session.id)
-                        choosingPermissions = false
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: mode?.symbol ?? "shield").frame(width: 14)
-                                .foregroundStyle(mode == .fullAccess ? CompanionStyle.amber : CompanionStyle.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(mode?.title ?? "Default permissions").font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(mode == .fullAccess ? CompanionStyle.amber : CompanionStyle.text)
-                                Text(mode?.detail ?? session.defaultPermissionDetail)
-                                    .font(.system(size: 11)).foregroundStyle(CompanionStyle.secondary).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if chosen {
+                            if PanelTheme.current == .instrument { LED(color: CompanionStyle.text, size: 6) }
+                            else {
+                                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(PanelTheme.pick(CompanionStyle.text, CompanionStyle.accent, CompanionStyle.text))
                             }
-                            Spacer(minLength: 0)
-                            if chosen { LED(color: CompanionStyle.text, size: 6) }
                         }
-                        .padding(.horizontal, 8).frame(height: 42)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(NotchRowButtonStyle(selected: chosen))
-                    .accessibilityLabel(mode?.title ?? "Default permissions")
-                    .accessibilityAddTraits(session.permissionMode == mode ? .isSelected : [])
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .buttonStyle(NotchRowButtonStyle(cornerRadius: PanelTheme.pick(8, 8, CompanionStyle.radius)))
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
             }
-            .font(.system(size: 11)).padding(8)
-            .disabled(!model.canChangePermissionMode(session.id))
         }
+        .padding(6)
+        .disabled(!model.canChangePermissionMode(session.id))
     }
 
     private func modelChoices(session: CompanionSession, key: ModelCatalogKey, catalog: RuntimeModelCatalog?) -> some View {
@@ -501,20 +418,24 @@ struct ModelControlsView: View {
             if let error = model.modelCatalogErrors[key] {
                 Text(error).foregroundStyle(CompanionStyle.amber).fixedSize(horizontal: false, vertical: true)
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: PanelTheme.pick(2, 0, 2)) {
-                    let listsDefault = catalog?.defaultModel != nil && search.isEmpty
-                    if let defaultModel = catalog?.defaultModel, listsDefault {
-                        choiceRow(title: "Use runtime default", detail: catalog?.title(for: defaultModel),
-                                  selected: session.modelOverride == nil && session.runtimeInfo?.model == nil) {
-                            model.setModel(session.storedID == nil ? nil : defaultModel, for: session.id)
-                            choosingModel = false
-                        }
+            let options = catalog?.matchingModels(search) ?? []
+            let chosen = chosenModel(session, among: options)
+            ModelList(selected: chosen, roomy: options.count > 4 || !search.isEmpty) {
+                if let defaultModel = catalog?.defaultModel, search.isEmpty {
+                    choiceRow(title: "Use runtime default", detail: catalog?.title(for: defaultModel),
+                              selected: session.modelOverride == nil && session.runtimeInfo?.model == nil) {
+                        model.setModel(session.storedID == nil ? nil : defaultModel, for: session.id)
+                        choosingModel = false
                     }
-                    let options = catalog?.matchingModels(search) ?? []
-                    ForEach(options) { option in
-                        choiceRow(title: option.title, detail: option.choice.provider,
-                                  selected: session.modelOverride?.id == option.choice.id || (session.modelOverride == nil && session.runtimeInfo?.model == option.choice.model)) {
+                }
+                ForEach(RuntimeModelCatalog.sections(options)) { section in
+                    if catalog?.listsSeveralProviders == true {
+                        Text(section.title).font(.system(size: 11, weight: .medium)).foregroundStyle(CompanionStyle.secondary)
+                            .lineLimit(1).padding(.leading, PanelTheme.pick(10, 9, 8)).padding(.top, 8).padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(section.options) { option in
+                        choiceRow(title: option.title, detail: nil, selected: chosen == option.id) {
                             var choice = option.choice
                             if let effort = session.modelOverride?.reasoningEffort, option.reasoningEfforts.contains(effort) {
                                 choice.reasoningEffort = effort
@@ -524,17 +445,24 @@ struct ModelControlsView: View {
                             if option.reasoningEfforts.isEmpty { choosingModel = false }
                         }
                     }
-                    if options.isEmpty && !model.loadingModelCatalogs.contains(key) {
-                        Text(search.isEmpty ? "No selectable models reported." : "No matching models.")
-                            .foregroundStyle(CompanionStyle.secondary).padding(.vertical, 6)
-                    }
+                }
+                if options.isEmpty && !model.loadingModelCatalogs.contains(key) {
+                    Text(search.isEmpty ? "No selectable models reported." : "No matching models.")
+                        .foregroundStyle(CompanionStyle.secondary).padding(.vertical, 6)
                 }
             }
-            .frame(height: 116)
             reasoningChoices(session: session, catalog: catalog)
         }
         .font(PanelTheme.pick(CompanionStyle.callout, .system(size: 11.5), .system(size: 11))).padding(10)
         .disabled(!model.canChangeModel(session.id))
+    }
+
+    /// The listed model this conversation uses; the same name under another provider is another model.
+    private func chosenModel(_ session: CompanionSession, among options: [RuntimeModelOption]) -> String? {
+        if let choice = session.modelOverride { return options.first { $0.choice.id == choice.id }?.id }
+        guard let running = session.runtimeInfo?.model else { return nil }
+        let provider = session.runtimeInfo?.provider
+        return options.first { $0.choice.model == running && (provider == nil || $0.choice.provider == nil || $0.choice.provider == provider) }?.id
     }
 
     private func searchField(session: CompanionSession) -> some View {
@@ -637,6 +565,24 @@ struct ModelControlsView: View {
         .buttonStyle(NotchRowButtonStyle(selected: selected, cornerRadius: PanelTheme.pick(8, 7, CompanionStyle.radius)))
         .help([title, detail].compactMap { $0 }.joined(separator: " · "))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The picker's scrolling models, opened at the one in use.
+private struct ModelList<Rows: View>: View {
+    var selected: String?
+    /// A longer catalog gets more of the panel.
+    var roomy: Bool
+    @ViewBuilder var rows: Rows
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: PanelTheme.pick(2, 0, 2)) { rows }
+            }
+            .frame(height: roomy ? 216 : 116)
+            .onAppear { if let selected { reader.scrollTo(selected, anchor: .center) } }
+        }
     }
 }
 

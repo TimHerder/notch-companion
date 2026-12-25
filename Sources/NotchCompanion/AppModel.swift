@@ -212,7 +212,7 @@ final class AppModel: ObservableObject {
     @Published var rewindingSessionIDs: Set<String> = []
     /// Sessions restoring files natively; no session in the same checkout may start a turn meanwhile.
     var restoringFilesSessionIDs: Set<String> = []
-    /// Settings → Resume automatically after limit resets.
+    /// Settings → Continue after a usage limit.
     @Published var resumeAutomatically = false {
         didSet { preferences.set(resumeAutomatically, forKey: Self.resumeAutomaticallyKey) }
     }
@@ -301,7 +301,7 @@ final class AppModel: ObservableObject {
         didSet { preferences.set(delegationEnabled, forKey: "delegation.enabled") }
     }
     let delegationServer = DelegationServer()
-    /// MCP clients outside the app (Settings → Outside MCP clients), off by default.
+    /// MCP clients outside the app (Settings → Let other apps use your sessions), off by default.
     @Published var outsideClientsEnabled = false {
         didSet { preferences.set(outsideClientsEnabled, forKey: OutsideClients.enabledKey); outsideClientsChanged() }
     }
@@ -363,8 +363,7 @@ final class AppModel: ObservableObject {
             case .archived: matchesFilter = session.isArchived || isAutoArchived(session, now: now)
             case .snoozed: matchesFilter = session.snoozedUntil != nil
             }
-            return matchesFilter && (query.isEmpty || session.title.localizedCaseInsensitiveContains(query)
-                || session.messages.contains(where: { $0.text.localizedCaseInsensitiveContains(query) }))
+            return matchesFilter && (query.isEmpty || session.matches(query))
         }
     }
     /// Archived by hand or by the auto-archive setting: what the Archived chip lists.
@@ -682,8 +681,9 @@ final class AppModel: ObservableObject {
         ModelCatalogKey(route: session.route, cwd: session.workspacePath ?? workspacePath)
     }
 
-    func loadModels(for key: ModelCatalogKey, refresh: Bool = false) async {
-        guard !key.route.legacy, !loadingModelCatalogs.contains(key), refresh || modelCatalogs[key] == nil else { return }
+    /// `refresh` makes the harness ask its providers again; `reread` only reads the list it has by now.
+    func loadModels(for key: ModelCatalogKey, refresh: Bool = false, reread: Bool = false) async {
+        guard !key.route.legacy, !loadingModelCatalogs.contains(key), refresh || reread || modelCatalogs[key] == nil else { return }
         guard key.route.runtime.capabilities.modelSelection else {
             modelCatalogErrors[key] = "\(key.route.title) does not expose a native model chooser here. Its configured default is used."
             return
@@ -700,13 +700,14 @@ final class AppModel: ObservableObject {
         defer { if connectGeneration == generation { loadingModelCatalogs.remove(key) } }
         do {
             let result = try await client.request("runtime.models", params: ["runtime": key.route.runtime.rawValue,
-                "profile_id": key.route.profileID, "cwd": key.cwd, "project_trusted": trusted])
+                "profile_id": key.route.profileID, "cwd": key.cwd, "project_trusted": trusted, "refresh": refresh])
             guard connectGeneration == generation else { return }
             guard let catalog = result["catalog"] as? RuntimeModelCatalog else { throw AppError("This runtime did not report its models.") }
             modelCatalogs[key] = catalog
             if let hosts = result["hosts_delegation"] as? Bool { delegationHosting[key.route] = hosts }
         } catch {
-            if connectGeneration == generation { modelCatalogErrors[key] = "Models unavailable. \(error.localizedDescription)" }
+            // A quiet reread that fails leaves the list that is already there.
+            if connectGeneration == generation, refresh || modelCatalogs[key] == nil { modelCatalogErrors[key] = "Models unavailable. \(error.localizedDescription)" }
         }
     }
 

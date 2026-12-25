@@ -21,6 +21,13 @@ final class HistoryScrollingTests: XCTestCase {
         follow.attach(scroll)
     }
 
+    /// AppKit announces every scroll of the user's right after the clip view moved.
+    @MainActor private func userScrolls(_ scroll: NSScrollView, to y: CGFloat) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+    }
+
     @MainActor func testReadingEarlierMessagesDoesNotJumpOnNewActivity() async {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let document = FlippedHistoryDocument(frame: NSRect(x: 0, y: 0, width: 300, height: 1000))
@@ -116,9 +123,48 @@ final class HistoryScrollingTests: XCTestCase {
         // Real LazyVStack history can grow its estimate in the same run-loop
         // pass as the reader moves upward. That must not snap back to the end.
         document.setFrameSize(NSSize(width: 300, height: 1400))
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: 400))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        userScrolls(scroll, to: 400)
         await settle()
+        XCTAssertFalse(follow.followsLatest)
+        XCTAssertEqual(scroll.contentView.bounds.minY, 400, accuracy: 1)
+    }
+
+    /// Measuring new rows and folding tool groups resize the document and move the clip view in one pass.
+    @MainActor func testLayoutMovementKeepsFollowing() async {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let document = FlippedHistoryDocument(frame: NSRect(x: 0, y: 0, width: 300, height: 1000))
+        scroll.documentView = document
+        let follow = HistoryScrollCoordinator()
+        defer { follow.detach() }
+        installDriver(follow, scroll: scroll)
+        await settle()
+        for (height, y) in [(1400.0, 830.0), (1100, 700)] {
+            document.setFrameSize(NSSize(width: 300, height: height))
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            await settle()
+            XCTAssertTrue(follow.followsLatest)
+            XCTAssertEqual(scroll.contentView.bounds.minY, height - 200, accuracy: 1)
+        }
+    }
+
+    /// Streaming keeps a follow running nearly all the time; the user's scroll stops it regardless.
+    @MainActor func testUserScrollStopsFollowingAtOnceDuringAFollow() async {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        scroll.documentView = FlippedHistoryDocument(frame: NSRect(x: 0, y: 0, width: 300, height: 1000))
+        let follow = HistoryScrollCoordinator()
+        defer { follow.detach() }
+        var scrolled = false
+        follow.installScrollAction { [weak self] in
+            guard !scrolled else { return }
+            scrolled = true
+            self?.userScrolls(scroll, to: 400)
+            follow.contentChanged()
+            XCTAssertTrue(follow.hasNewActivity, "Content right after the scroll no longer moves the view.")
+        }
+        follow.attach(scroll)
+        await settle()
+        XCTAssertTrue(scrolled)
         XCTAssertFalse(follow.followsLatest)
         XCTAssertEqual(scroll.contentView.bounds.minY, 400, accuracy: 1)
     }
@@ -155,6 +201,64 @@ extension HistoryScrollingTests {
         return session
     }
 
+    @MainActor private func host(_ model: AppModel) -> (NSHostingView<HistoryHost>, NSWindow) {
+        let hosting = NSHostingView(rootView: HistoryHost(model: model))
+        hosting.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 560, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderFront(nil)
+        return (hosting, window)
+    }
+
+    @MainActor private func findScroll(_ view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { self.findScroll($0) }.first
+    }
+
+    /// The real transcript through a running turn: streamed text, arriving tool rows and folding groups.
+    @MainActor func testRunningConversationStaysAtItsEndUntilTheUserScrolls() async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false)
+        defer { model.shutdown(); try? FileManager.default.removeItem(at: folder) }
+        model.sessions = [TranscriptPerformanceTests.longSession(turns: 4)]
+        model.currentID = "long"; model.page = .session
+        let (hosting, window) = host(model)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(500))
+        let scroll = try XCTUnwrap(findScroll(hosting))
+        func distance() -> CGFloat { (scroll.documentView?.bounds.maxY ?? 0) - scroll.contentView.bounds.maxY }
+        func send(_ event: String, _ payload: [String: Any] = [:]) async throws {
+            model.receive(event, payload: payload.merging(["session_id": "live"]) { own, _ in own })
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        func stream(_ text: String) async throws {
+            for word in text.split(separator: " ") { try await send("message.delta", ["text": word + " "]) }
+        }
+        // The tail anchor rests above the transcript's bottom padding.
+        func expectEnd(_ message: String) async throws {
+            for _ in 0..<50 where distance() > 20 { try await Task.sleep(for: .milliseconds(40)) }
+            XCTAssertLessThanOrEqual(distance(), 20, message)
+        }
+        model.sessions[0].messages.append(ChatMessage(id: "now", role: "user", text: "And now?", turnID: "now"))
+        try await send("message.start")
+        for step in 0..<3 {
+            try await stream("Looking at the parser and its callers before changing the header row, because two of them read it twice.")
+            for call in 0..<5 {
+                try await send("tool.start", ["tool_id": "\(step)-\(call)", "name": "read_file", "context": "Part\(call).swift"])
+                try await send("tool.complete", ["tool_id": "\(step)-\(call)", "result": "ok"])
+            }
+        }
+        try await stream("The change touches three files and keeps the interface as it was.")
+        try await expectEnd("A running turn stays at its end")
+
+        // The scroll bar's accessibility value is a real scroll of the user's, through AppKit.
+        try XCTUnwrap(scroll.verticalScroller).setAccessibilityValue(NSNumber(value: 0.3))
+        XCTAssertGreaterThan(distance(), 100)
+        try await stream("More of the answer arrives while the user reads further up.")
+        XCTAssertGreaterThan(distance(), 100, "The user's place is kept")
+    }
+
     @MainActor func testUnfoldedToolHeavyTranscriptShowsItsEndAfterLeavingAndReturning() async throws {
         _ = NSApplication.shared
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -167,14 +271,8 @@ extension HistoryScrollingTests {
         model.sessions = [long, short]
         model.expandedWork = Set(ConversationTimeline.build(session: long).compactMap { if case .work(let work) = $0 { work.id } else { nil } })
         model.currentID = "long"; model.page = .session
-        let hosting = NSHostingView(rootView: HistoryHost(model: model))
-        hosting.sizingOptions = []
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 560, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = hosting
-        window.orderFront(nil)
+        let (hosting, window) = host(model)
         defer { window.close() }
-        func findScroll(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(findScroll).first }
         /// Rows are drawn (not the bare black panel) and the view rests at the transcript's end.
         func expectEnd(_ message: String) async throws {
             for _ in 0..<12 { hosting.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(40)) }
