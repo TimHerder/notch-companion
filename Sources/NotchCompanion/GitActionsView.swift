@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The latest finished turn's change card ends with Commit, Push and Open pull
 /// request for the session's folder, as quiet text buttons with inline forms.
+/// The card starts the first read; until it finds a repository there is no row.
 struct GitActionsView: View {
     @ObservedObject var controller: GitActionsController
     /// Why the actions wait (the session, a child or an unconfirmed send is busy), else nil.
@@ -64,7 +65,6 @@ struct GitActionsView: View {
                 .padding(.top, 2)
             }
         }
-        .task { await controller.refresh() }
     }
 
     private var commitForm: some View {

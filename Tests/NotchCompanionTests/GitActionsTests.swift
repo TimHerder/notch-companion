@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import NotchCompanion
 
@@ -275,6 +276,40 @@ import XCTest
         await controller.createPullRequest()
         XCTAssertEqual(model.sessions[0].pullRequest, "https://github.com/owner/repo/pull/7")
         XCTAssertNil(controller.form)
+    }
+
+    /// The row is empty until the repository is read, so the open card has to start that read.
+    func testMainFolderSessionReadsItsRepositoryAndShowsTheRow() async throws {
+        _ = NSApplication.shared
+        let (repository, _) = try makeRepository(branch: "main")
+        let summary = TurnChanges(id: "turn", workspace: repository.path, files: [ChangedFile(path: "README.md")])
+        var session = CompanionSession(id: "s", title: "Fix the readme", state: .finished,
+                                       messages: [ChatMessage(id: "turn", role: "user", text: "Fix the readme.", turnID: "turn"),
+                                                  ChatMessage(role: "assistant", text: "Done.", turnID: "turn")],
+                                       workspacePath: repository.path)
+        session.changes = [summary]
+        let model = makeModel(session: session)
+        model.reducedMotion = true
+        let controller = model.gitActions(for: "s")
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 560, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ConversationHistoryView(model: model).frame(width: 560, height: 420))
+        window.orderFront(nil)
+        for _ in 0..<1000 where controller.repository == nil { try await Task.sleep(for: .milliseconds(20)) }
+        window.close()
+        XCTAssertEqual(controller.repository?.branch, "main")
+
+        func cardHeight(row: Bool = true, isWorktree: Bool = false) -> CGFloat {
+            let actions = row ? GitActionsView(controller: controller, isWorktree: isWorktree, harness: "Codex", openURL: { _ in }) : nil
+            let card = ChangeSummaryView(summary: summary, editorName: "Editor", open: { _ in }, chooseEditor: { _ in }, onInspect: {},
+                                         showsFiles: true, toggle: {}, actions: actions)
+            return NSHostingView(rootView: card.frame(width: 480)).fittingSize.height
+        }
+        let bare = cardHeight(row: false)
+        XCTAssertGreaterThan(cardHeight(), bare)
+        controller.repository = nil
+        XCTAssertEqual(cardHeight(), bare, "Outside Git there is no row and no gap for one")
+        XCTAssertGreaterThan(cardHeight(isWorktree: true), bare, "A worktree session shows its row before the read")
     }
 
     func testMessagesArrivingDuringCommitAndPushWaitForBoth() async throws {
