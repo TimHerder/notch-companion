@@ -298,10 +298,12 @@ private development hasn't been re-run against this source snapshot. Known limit
   for a default branch, GitHub remote detection, the compare URL, `gh pr
   create` arguments and an existing pull request (a fake `gh` script), the
   recorded worktree base and the idle gate are covered by unit tests against
-  temporary repositories; Claude Code's `session.draft_title` (persist false,
-  no turn) by its protocol fixture; every state by offscreen fixtures in all
-  three designs (`--git-actions-only`). No live push, pull request, signed
-  commit, real hook or live Claude title draft has run.
+  temporary repositories; the row appearing for a session in the project's main
+  folder, and no row or gap outside Git, by a hosted view test; Claude Code's
+  `session.draft_title` (persist false, no turn) by its protocol fixture; every
+  state by offscreen fixtures in all three designs (`--git-actions-only`). No
+  live push, pull request, signed commit, real hook or live Claude title draft
+  has run.
 - macOS notifications and the estimated cost: which moments notify (snoozed,
   on-screen, child results and questions), their removal once read, the price
   table, per-model recording from Codex and Claude protocol fixtures and the

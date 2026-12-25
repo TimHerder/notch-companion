@@ -120,6 +120,8 @@ struct ChangeSummaryView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 editorButton("Open project in \(editorName)", url: project)
+                    // Not on the row: it is empty until this read, and SwiftUI never runs an empty view's task.
+                    .task(id: actions == nil) { await actions?.controller.refresh() }
                 if let actions { actions }
             }
         }
