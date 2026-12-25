@@ -321,7 +321,8 @@ private struct DropFiles {
 
 @MainActor
 private final class DraggingFixture: NSObject, NSDraggingInfo {
-    let draggingPasteboard = NSPasteboard.withUniqueName()
+    // Not withUniqueName: its clock-based names collide between parallel test processes.
+    let draggingPasteboard = NSPasteboard(name: NSPasteboard.Name("notch-drop-\(UUID().uuidString)"))
     let items: [NSDraggingItem]
     var draggingDestinationWindow: NSWindow? { nil }
     var draggingSourceOperationMask: NSDragOperation { [.copy, .move] }

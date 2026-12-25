@@ -39,11 +39,16 @@ else
     FLUID_MODULES="$BIN_PATH/Modules"
     FLUID_OBJECTS=("$BIN_PATH"/FluidAudio.build/*.o "$BIN_PATH"/FastClusterWrapper.build/*.o "$BIN_PATH"/MachTaskSelfWrapper.build/*.o)
 fi
-xcrun swiftc -parse-as-library -module-name NotchCompanion -I "$FLUID_MODULES" \
+# Batched parallel compile, then link: a single swiftc call takes about four times as long.
+OBJECTS="$BUILD_PATH/objects"
+rm -rf -- "$OBJECTS"
+mkdir -p "$OBJECTS"
+(cd "$OBJECTS" && xcrun swiftc -c -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
+    -parse-as-library -module-name NotchCompanion -I "$FLUID_MODULES" \
     -Xcc -I"$FLUID_SOURCES/FastClusterWrapper/include" -Xcc -I"$FLUID_SOURCES/MachTaskSelfWrapper/include" \
     "${SOURCES[@]}" "$RESOURCE_ACCESSOR" \
-    "$PROJECT_ROOT/Tests/Fixtures/InterfacePreview.swift" \
-    "${FLUID_OBJECTS[@]}" -lc++ -o "$BUILD_PATH/render"
+    "$PROJECT_ROOT/Tests/Fixtures/InterfacePreview.swift")
+xcrun swiftc "$OBJECTS"/*.o "${FLUID_OBJECTS[@]}" -lc++ -o "$BUILD_PATH/render"
 ditto "$BIN_PATH/NotchCompanion_NotchCompanion.bundle" "$BUILD_PATH/NotchCompanion_NotchCompanion.bundle"
 for THEME in "${THEMES[@]}"; do
     OUTPUT_PATH="$BUILD_PATH"

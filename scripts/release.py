@@ -141,13 +141,16 @@ def verify_package(folder, info, revision):
     expected = "".join(f"{digest(folder / name)}  {name}\n" for name in [expected_archive, "release.json"])
     if (folder / "SHA256SUMS").read_text() != expected:
         raise ValueError("Release package checksum mismatch; refusing upload.")
+    files = [folder / expected_archive, folder / "SHA256SUMS", folder / "release.json"]
+    if sys.platform != "darwin":
+        return files  # The Linux publisher: packaging verified these exact bytes on macOS.
     with tempfile.TemporaryDirectory(prefix="notch-release-verify-") as temporary:
         run("/usr/bin/ditto", "-x", "-k", str(folder / expected_archive), temporary)
         app = Path(temporary) / APP_NAME
         verify(app, info)
         if run("/usr/bin/lipo", "-archs", str(app / "Contents/MacOS/NotchCompanion"), capture=True) != "arm64":
             raise ValueError("Initial release packages must contain an Apple Silicon (arm64) binary.")
-    return [folder / expected_archive, folder / "SHA256SUMS", folder / "release.json"]
+    return files
 
 
 def package_checked(info, revision, folder):

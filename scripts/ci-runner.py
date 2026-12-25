@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""One Intel retry per stage, only after GitHub confirms an ARM allocation failure."""
+"""Rerun CI jobs that GitHub never gave a runner. Real failures stay failed."""
 
-import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 
-ARM = "macos-26"
-INTEL = "macos-26-intel"
-STAGES = {
-    "check": ("Offline tests and app build", "Select check runner"),
-    "publish": ("Publish release", "Select publication runner"),
-}
+RUNNER = "macos-26"
+AUTOMATIC_RETRIES = 3
 ALLOCATION_ERROR = "The job was not acquired by Runner of type hosted even after multiple attempts"
 
 
@@ -32,7 +26,7 @@ def jobs_for(repo, run_id, attempt):
 
 def allocation_failed(repo, job):
     if (job.get("status") != "completed" or job.get("conclusion") not in {"cancelled", "failure"}
-            or job.get("labels") != [ARM] or job.get("steps") != []
+            or job.get("labels") != [RUNNER] or job.get("steps") != []
             or job.get("runner_id") != 0 or job.get("runner_name") != ""):
         return False
     prefix = f"https://api.github.com/repos/{repo}/check-runs/"
@@ -43,33 +37,6 @@ def allocation_failed(repo, job):
     # A capacity notice alone also appears on successful jobs; require the error.
     return any(item.get("annotation_level") == "failure" and item.get("message") == ALLOCATION_ERROR
                for page in pages for item in page)
-
-
-def recovery_stage(repo, run_id, attempt, stage):
-    """Return the successful selector to rerun, or None. Older attempts bound retries."""
-    name, selector = STAGES[stage]
-    jobs = jobs_for(repo, run_id, attempt)
-    failed = [job for job in jobs if job["name"] == f"{name} ({ARM})"]
-    selectors = [job for job in jobs if job["name"] == selector and job.get("conclusion") == "success"]
-    if len(failed) != 1 or len(selectors) != 1 or not allocation_failed(repo, failed[0]):
-        return None
-    for previous in range(1, attempt + 1):
-        history = jobs if previous == attempt else jobs_for(repo, run_id, previous)
-        if any(job["name"] == f"{name} ({INTEL})" for job in history):
-            return None
-    return selectors[0]
-
-
-def select(repo, run_id, attempt, stage):
-    runner = ARM
-    if attempt > 1 and recovery_stage(repo, run_id, attempt - 1, stage):
-        runner = INTEL
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        output.write(f"runner={runner}\n")
-    report(f"{stage}: {runner}. " + (
-        "Confirmed ARM allocation failure; using the single Intel recovery attempt. "
-        "Intel tests do not establish native ARM execution; the packaged app remains arm64."
-        if runner == INTEL else "Native ARM remains the preferred path."))
 
 
 def current_source(repo, run):
@@ -93,7 +60,7 @@ def current_source(repo, run):
 def recover(repo, event):
     source = event["workflow_run"]
     run_id, attempt = source["id"], source["run_attempt"]
-    if type(run_id) is not int or run_id < 1 or type(attempt) is not int or not 1 <= attempt < 50:
+    if type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1:
         raise ValueError("Invalid source run or attempt.")
     path = f"repos/{repo}/actions/runs/{run_id}"
     run = api(path)
@@ -103,23 +70,28 @@ def recover(repo, event):
             or run.get("head_sha") != source.get("head_sha") or not current_source(repo, run)):
         report("No recovery: run is ineligible, already retried, or superseded.")
         return
-    for stage in STAGES:
-        selector = recovery_stage(repo, run_id, attempt, stage)
-        if selector is None:
-            continue
-        # Refresh after inspection so duplicate events or a manual retry cannot race us.
-        fresh = api(path)
-        if fresh.get("run_attempt") != attempt or fresh.get("status") != "completed" or not current_source(repo, fresh):
-            report("No recovery: run or source changed during inspection.")
-            return
-        job_id = selector["id"]
-        if type(job_id) is not int or job_id < 1:
-            raise ValueError("Invalid selector job ID.")
-        api(f"repos/{repo}/actions/jobs/{job_id}/rerun", method="POST")
-        report(f"Requested Intel recovery for {stage} in run {run_id}. "
-               "Only its selector and dependent jobs are rerun; successful prerequisites are retained.")
+    if attempt > AUTOMATIC_RETRIES:
+        report(f"No recovery: {AUTOMATIC_RETRIES} automatic retries were used.")
         return
-    report("No recovery: no confirmed ARM allocation failure, or Intel recovery was already attempted.")
+    failed = [job for job in jobs_for(repo, run_id, attempt)
+              if job.get("conclusion") not in {"success", "skipped"}]
+    if not failed or not all(allocation_failed(repo, job) for job in failed):
+        report("No recovery: something other than runner allocation failed.")
+        return
+    # Refresh after inspection so duplicate events or a manual retry cannot race us.
+    fresh = api(path)
+    if fresh.get("run_attempt") != attempt or fresh.get("status") != "completed" or not current_source(repo, fresh):
+        report("No recovery: run or source changed during inspection.")
+        return
+    if len(failed) == 1:  # Keeps the other job's result; jobs that depend on this one rerun too.
+        job_id = failed[0]["id"]
+        if type(job_id) is not int or job_id < 1:
+            raise ValueError("Invalid job ID.")
+        api(f"repos/{repo}/actions/jobs/{job_id}/rerun", method="POST")
+    else:  # GitHub accepts one job rerun per attempt.
+        api(f"{path}/rerun", method="POST")
+    report(f"Requested retry {attempt} of {AUTOMATIC_RETRIES} for run {run_id}: "
+           + ", ".join(job["name"] for job in failed) + " never got a runner.")
 
 
 def report(message):
@@ -130,22 +102,11 @@ def report(message):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["select", "recover"])
-    parser.add_argument("stage", nargs="?", choices=STAGES)
-    args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
-    if os.environ.get("GITHUB_ACTIONS") != "true" or repo != "TimHerder/notch-companion":
-        raise ValueError("Recovery is restricted to this repository's hosted Actions workflows.")
-    if args.action == "select":
-        run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
-        if not re.fullmatch(r"[1-9][0-9]*", run_id) or not attempt.isdigit() or not 1 <= int(attempt) <= 50 or not args.stage:
-            raise ValueError("Selection requires a valid run, attempt and stage.")
-        select(repo, run_id, int(attempt), args.stage)
-    else:
-        if os.environ.get("GITHUB_EVENT_NAME") != "workflow_run" or args.stage:
-            raise ValueError("Recovery requires a workflow_run event and no stage argument.")
-        recover(repo, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()))
+    if (os.environ.get("GITHUB_ACTIONS") != "true" or repo != "TimHerder/notch-companion"
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_run"):
+        raise ValueError("Recovery is restricted to this repository's workflow_run events.")
+    recover(repo, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()))
 
 
 if __name__ == "__main__":

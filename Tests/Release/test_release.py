@@ -153,6 +153,25 @@ class ReleaseTests(unittest.TestCase):
                 release.verify_package(folder, self.info, "old")
             run.assert_not_called()
 
+    def test_linux_publisher_still_checks_manifest_and_checksums(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(release.sys, "platform", "linux"), \
+             patch.object(release, "run") as run:
+            folder = Path(directory)
+            archive = folder / release.archive_name(self.info)
+            archive.write_bytes(b"zip")
+            (folder / "release.json").write_text(json.dumps(
+                {**self.info, "commit": "new", "architecture": "arm64", "archive": archive.name}))
+            (folder / "SHA256SUMS").write_text("".join(
+                f"{release.digest(path)}  {path.name}\n" for path in [archive, folder / "release.json"]))
+            self.assertEqual([path.name for path in release.verify_package(folder, self.info, "new")],
+                             [archive.name, "SHA256SUMS", "release.json"])
+            with self.assertRaisesRegex(ValueError, "another commit"):
+                release.verify_package(folder, self.info, "old")
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                release.verify_package(folder, self.info, "new")
+            run.assert_not_called()
+
     def test_release_binary_must_not_embed_local_checkout_path(self):
         app = self.root / release.APP_NAME
         executable = app / "Contents/MacOS/NotchCompanion"
