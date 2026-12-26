@@ -6,7 +6,8 @@ import os
 import queue
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 from urllib.parse import unquote, urlparse
 
 home = os.environ['OPENCODE_CONFIG_DIR']
@@ -323,7 +324,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(404, {})
 
 
-server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+# Not HTTPServer: its reverse DNS lookup takes 35 s on hosted Macs.
+server = ThreadingTCPServer(('127.0.0.1', 0), Handler)
 server.daemon_threads = True
-print('opencode server listening on http://127.0.0.1:' + str(server.server_port), flush=True)
+print('opencode server listening on http://127.0.0.1:' + str(server.server_address[1]), flush=True)
 server.serve_forever()

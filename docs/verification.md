@@ -12,7 +12,6 @@ status, acceptance status or a known gap changes.
 | Swift/Python offline tests | Covered routing, persistence, protocol and UI-model scenarios | Real account access or every upstream version |
 | Subprocess/protocol fixtures | Message shapes and lifecycle behavior against deterministic fixtures | Live provider behavior |
 | Build/signature/resource checks | The built bundle's structure and ad-hoc signature integrity | Developer ID, notarization or Gatekeeper download acceptance |
-| Hosted CI on Intel with an ARM cross-build | Tests on Intel and a correctly built `arm64` package | Native ARM test execution |
 | Live native prompt | The tested installed runtime/profile and specific scenario | Other runtime versions, accounts or features |
 | Offscreen UI fixtures | Layout at sampled endpoints | Physical notch alignment, live hover/drag, glass or smooth motion |
 | Downloaded-app test | Installation and launch for that exact ZIP on the tested Mac | Every supported Mac configuration |
@@ -30,14 +29,16 @@ appears in its visible sidebar, or that live handoff works in general.
 - Archived evidence: native ARM CI passed (run `40799805580`): 570 Swift tests
   (18 live tests skipped), 30 Python backend tests (22 native-Hermes tests
   skipped) and 31 release/recovery tests. An ARM runner allocation failure
-  happened once (run `40722456527`, no runner and no steps). Automatic Intel
-  recovery is unit-tested but hasn't yet recovered a real outage.
+  happened once (run `40722456527`, no runner and no steps).
+- Since 2026-12-26 a job that never got a Mac is retried on `macos-26` instead of
+  Intel. That recovery and the Linux publisher are unit-tested; neither has handled
+  a real outage or release yet.
 - Releases are full GitHub releases marked Latest, with no Beta title or pre-release flag.
 - Repository settings were read back on 2026-11-08: public, private
   vulnerability reporting on, issues on, PR creation limited to collaborators,
   workflow token read-only, and only the owner as collaborator. Rulesets: `main`
   requires a PR and blocks force-pushes and deletion; `v*` tags can't be moved or
-  deleted. Required status checks aren't set (the check name varies by runner).
+  deleted. Required status checks aren't set.
 
 **Adapters**
 

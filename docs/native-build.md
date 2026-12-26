@@ -2,8 +2,8 @@
 
 The native app is a Swift Package targeting macOS 26 or newer (Liquid Glass). Build on a Mac
 with Xcode command line tools installed. The executable and app display name
-are `NotchCompanion` and **Notch Companion**, respectively. Hosted CI and its
-ARM/Intel runner selection are described in [releasing](releasing.md).
+are `NotchCompanion` and **Notch Companion**, respectively. Hosted CI is described
+in [releasing](releasing.md).
 
 From the repository root:
 
@@ -17,6 +17,12 @@ Or build and launch in one command:
 ```sh
 ./scripts/run-app.sh
 ```
+
+While iterating, add `--fast` to either script. It makes an optimized debug build
+in `.build/fast` that recompiles only what an edit touches: about 5 seconds for a
+view and 25 for a widely used type, against 60 to 90 for the full build on an M4.
+It differs from a release (no whole-module optimization, `DEBUG` code paths), so
+finish with the plain script; packaging and CI always use that.
 
 The build script compiles the release executable, copies its SwiftPM resource
 bundles and the root [MIT license](../LICENSE) into `Contents/Resources`, validates
@@ -192,12 +198,19 @@ The shared local/CI entry point is:
 ```
 
 It requires macOS 26+, an Xcode/Swift toolchain with the macOS 26 SDK, and
-Python 3 and Node.js on PATH. It builds the test fixture executable,
+Python 3 and Node.js on PATH. `check.sh tests` runs only the Swift tests and
+`check.sh app` everything else. It builds the test fixture executable,
 runs Swift tests, discovers `test_*.py` in `Tests/Backend` and `Tests/Release`,
 builds the release app and verifies its signature, version and bundled resources.
 New tests in those suites are automatically discovered. No real agent account is
 required. `NOTCH_RUN_*` opt-ins are cleared for this command, and installed-Hermes
 checks are explicitly skipped; a skip is not a native compatibility pass.
+
+Swift tests run in parallel, each in its own process, up to six at a time. So a
+test must not share anything outside its process: use UUID names for files,
+pasteboards and `UserDefaults` suites, and port 0 for servers. The few classes that
+write to `UserDefaults.standard` are listed in `check.sh` and run separately; add a
+new one there. Leave deadlines at a second or more, because CI has three cores.
 
 While developing, use targeted commands such as:
 

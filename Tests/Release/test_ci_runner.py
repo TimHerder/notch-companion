@@ -1,11 +1,10 @@
-"""Offline allocation evidence, retry limits, source identity and publication routing."""
+"""Offline allocation evidence, retry limits and source identity."""
 
 import copy
 import importlib.util
 import io
 import os
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -28,12 +27,12 @@ class RunnerRecoveryTests(unittest.TestCase):
         self.pr = {"state": "open", "author_association": "OWNER",
                    "head": {"sha": "a" * 40, "repo": {"full_name": REPO}},
                    "base": {"ref": "main", "repo": {"full_name": REPO}}}
-        self.failed = {"id": 100, "name": f"{ci.STAGES['check'][0]} ({ci.ARM})",
-                       "status": "completed", "conclusion": "cancelled", "labels": [ci.ARM],
-                       "steps": [], "runner_id": 0, "runner_name": "",
+        self.failed = {"id": 100, "name": "Offline tests", "status": "completed", "conclusion": "cancelled",
+                       "labels": [ci.RUNNER], "steps": [], "runner_id": 0, "runner_name": "",
                        "check_run_url": f"https://api.github.com/repos/{REPO}/check-runs/200"}
-        self.selector = {"id": 99, "name": ci.STAGES["check"][1], "conclusion": "success"}
-        self.jobs = {1: [self.selector, self.failed]}
+        self.passed = {"id": 101, "name": "App build", "conclusion": "success"}
+        self.publish = {"id": 102, "name": "Publish release", "conclusion": "skipped"}
+        self.jobs = [self.passed, self.failed, self.publish]
         self.annotations = [{"annotation_level": "failure", "message": ci.ALLOCATION_ERROR}]
         self.posts = []
         self.api = patch.object(ci, "api", side_effect=self.respond).start()
@@ -44,9 +43,9 @@ class RunnerRecoveryTests(unittest.TestCase):
             return None
         if "/attempts/" in path:
             self.assertTrue(pages)
-            attempt = int(path.split("/attempts/")[1].split("/")[0])
+            self.assertIn(f"/attempts/{self.run['run_attempt']}/", path)
             # Exercise pagination, including an empty page.
-            return [{"jobs": []}, {"jobs": self.jobs[attempt]}]
+            return [{"jobs": []}, {"jobs": self.jobs}]
         if "/annotations" in path:
             self.assertTrue(pages)
             return [[], self.annotations]
@@ -55,35 +54,47 @@ class RunnerRecoveryTests(unittest.TestCase):
         self.assertEqual(path, f"repos/{REPO}/actions/runs/123")
         return self.run
 
-    def recover(self):
+    def recover(self, attempt=1):
+        self.run["run_attempt"] = self.event["workflow_run"]["run_attempt"] = attempt
         ci.recover(REPO, self.event)
 
-    def select(self, attempt, stage="check"):
-        with tempfile.TemporaryDirectory() as folder:
-            output = Path(folder) / "output"
-            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
-                ci.select(REPO, "123", attempt, stage)
-            return output.read_text().strip()
-
-    def test_first_attempt_is_arm_without_api_or_manual_override(self):
-        with patch.dict(os.environ, {"NOTCH_INTEL_RECOVERY_RUN_ID": "123"}):
-            self.assertEqual(self.select(1), f"runner={ci.ARM}")
-        self.api.assert_not_called()
-
-    def test_confirmed_allocation_failure_reruns_selector_and_selects_intel(self):
+    def test_one_unallocated_job_is_rerun_alone(self):
         self.recover()
-        self.assertEqual(self.posts, [f"repos/{REPO}/actions/jobs/99/rerun"])
-        self.assertEqual(self.select(2), f"runner={ci.INTEL}")
+        self.assertEqual(self.posts, [f"repos/{REPO}/actions/jobs/100/rerun"])
 
-    def test_test_build_setup_or_packaging_failure_never_falls_back(self):
-        for step in ["Test and build", "Package the checked app", "Set up job"]:
-            with self.subTest(step=step):
-                self.failed.update(conclusion="failure", steps=[{"name": step, "conclusion": "failure"}])
-                self.recover()
-                self.assertEqual(self.select(2), f"runner={ci.ARM}")
+    def test_two_unallocated_jobs_rerun_the_whole_run(self):
+        self.jobs = [self.failed, {**self.failed, "id": 101, "name": "App build"}, self.publish]
+        self.recover()
+        self.assertEqual(self.posts, [f"repos/{REPO}/actions/runs/123/rerun"])
+
+    def test_a_main_push_never_keeps_an_old_version_plan(self):
+        # App build plans the version. Another release can land before a retry gets its turn.
+        self.run.update(event="push", head_branch="main", pull_requests=[])
+        self.recover()
+        self.assertEqual(self.posts, [f"repos/{REPO}/actions/runs/123/rerun"])
+        self.posts.clear()
+        self.jobs = [{**self.passed, "name": "Offline tests"}, {**self.failed, "name": "App build"}, self.publish]
+        self.recover()
+        self.assertEqual(self.posts, [f"repos/{REPO}/actions/jobs/100/rerun"])
+
+    def test_retries_stop_at_the_limit(self):
+        for attempt in range(1, ci.AUTOMATIC_RETRIES + 1):
+            self.recover(attempt)
+        self.assertEqual(len(self.posts), ci.AUTOMATIC_RETRIES)
+        self.recover(ci.AUTOMATIC_RETRIES + 1)
+        self.assertEqual(len(self.posts), ci.AUTOMATIC_RETRIES)
+
+    def test_a_real_failure_is_never_retried_even_beside_an_unallocated_job(self):
+        for step in ["Run the tests", "Package the checked app", "Set up job"]:
+            real = {**self.failed, "id": 101, "conclusion": "failure", "runner_id": 7, "runner_name": "GitHub Actions 7",
+                    "steps": [{"name": step, "conclusion": "failure"}]}
+            for jobs in [[real], [real, self.failed]]:
+                with self.subTest(step=step, jobs=len(jobs)):
+                    self.jobs = jobs
+                    self.recover()
         self.assertEqual(self.posts, [])
 
-    def test_assigned_runner_without_steps_never_falls_back(self):
+    def test_assigned_runner_without_steps_does_not_qualify(self):
         for changes in [{"runner_id": 42}, {"runner_name": "GitHub Actions"}, {"runner_id": None}]:
             with self.subTest(changes=changes), patch.dict(self.failed, changes):
                 self.assertFalse(ci.allocation_failed(REPO, self.failed))
@@ -95,41 +106,7 @@ class RunnerRecoveryTests(unittest.TestCase):
             with self.subTest(annotations=annotations):
                 self.annotations = annotations
                 self.recover()
-                self.assertEqual(self.select(2), f"runner={ci.ARM}")
         self.assertEqual(self.posts, [])
-
-    def test_intel_failure_or_already_attempted_recovery_is_terminal(self):
-        self.jobs[2] = [{**self.failed, "name": f"{ci.STAGES['check'][0]} ({ci.INTEL})", "labels": [ci.INTEL]}]
-        self.run["run_attempt"] = self.event["workflow_run"]["run_attempt"] = 2
-        self.recover()
-        self.assertEqual(self.select(3), f"runner={ci.ARM}")
-        # A later manual ARM retry does not reset the automatic recovery budget.
-        self.jobs[3] = self.jobs[1]
-        self.run["run_attempt"] = self.event["workflow_run"]["run_attempt"] = 3
-        self.recover()
-        self.assertEqual(self.select(4), f"runner={ci.ARM}")
-        self.assertEqual(self.posts, [])
-
-    def test_publisher_retries_only_its_selector_retaining_successful_check(self):
-        self.run.update(event="push", head_branch="main", pull_requests=[])
-        self.failed["name"] = f"{ci.STAGES['publish'][0]} ({ci.ARM})"
-        self.selector.update(name=ci.STAGES["publish"][1], id=98)
-        self.jobs[1].append({"id": 97, "name": f"{ci.STAGES['check'][0]} ({ci.ARM})", "conclusion": "success"})
-        self.recover()
-        self.assertEqual(self.posts, [f"repos/{REPO}/actions/jobs/98/rerun"])
-        self.assertEqual(self.select(2, "publish"), f"runner={ci.INTEL}")
-
-    def test_publisher_can_recover_after_check_used_its_own_intel_retry(self):
-        self.jobs[2] = [
-            {"id": 98, "name": ci.STAGES["publish"][1], "conclusion": "success"},
-            {**self.failed, "name": f"{ci.STAGES['publish'][0]} ({ci.ARM})"},
-            {"name": f"{ci.STAGES['check'][0]} ({ci.INTEL})", "conclusion": "success"},
-        ]
-        self.run.update(event="push", head_branch="main", run_attempt=2)
-        self.event["workflow_run"]["run_attempt"] = 2
-        self.recover()
-        self.assertEqual(self.posts, [f"repos/{REPO}/actions/jobs/98/rerun"])
-        self.assertEqual(self.select(3, "publish"), f"runner={ci.INTEL}")
 
     def test_stale_closed_external_or_untrusted_pr_is_not_retried(self):
         for changes in [{"state": "closed"}, {"author_association": "CONTRIBUTOR"},
@@ -146,7 +123,7 @@ class RunnerRecoveryTests(unittest.TestCase):
                         {"status": "in_progress"}, {"conclusion": "success"},
                         {"event": "push", "head_branch": "feature"}, {"pull_requests": []}]:
             with self.subTest(changes=changes), patch.dict(self.run, changes):
-                self.recover()
+                ci.recover(REPO, self.event)
         self.assertEqual(self.posts, [])
 
     def test_retry_race_does_not_post(self):
@@ -165,19 +142,18 @@ class RunnerRecoveryTests(unittest.TestCase):
         self.recover()
         self.assertEqual(self.posts, [])
 
-    def test_missing_selector_ambiguous_job_and_foreign_annotation_url_fail_closed(self):
-        for jobs in [[self.failed], [self.selector, self.failed, self.failed],
-                     [self.selector, {**self.failed, "check_run_url": "https://example.com/200"}]]:
-            with self.subTest(jobs=jobs), patch.dict(self.jobs, {1: jobs}):
+    def test_no_failed_job_or_foreign_annotation_url_fails_closed(self):
+        for jobs in [[], [self.passed, self.publish],
+                     [self.passed, {**self.failed, "check_run_url": "https://example.com/200"}]]:
+            with self.subTest(jobs=jobs):
+                self.jobs = jobs
                 self.recover()
         self.assertEqual(self.posts, [])
 
-    def test_api_failure_never_posts_or_selects_intel(self):
+    def test_api_failure_never_posts(self):
         self.api.side_effect = RuntimeError("API unavailable")
         with self.assertRaisesRegex(RuntimeError, "API unavailable"):
             self.recover()
-        with self.assertRaisesRegex(RuntimeError, "API unavailable"):
-            self.select(2)
         self.assertEqual(self.posts, [])
 
 

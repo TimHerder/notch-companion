@@ -8,7 +8,8 @@ import sys
 import os
 import tempfile
 from types import ModuleType, SimpleNamespace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 import json
 import threading
 import time
@@ -249,11 +250,13 @@ class NotchDelegationTests(unittest.TestCase):
     def companion(self):
         Companion.calls, Companion.status, Companion.release = [], 200, None
         Companion.result = {"content": [{"type": "text", "text": '{"taskId": "t1"}'}], "isError": False}
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Companion)
+        # Not HTTPServer: its reverse DNS lookup takes 35 s on hosted Macs.
+        httpd = ThreadingTCPServer(("127.0.0.1", 0), Companion)
+        httpd.daemon_threads = True
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
-        return "http://127.0.0.1:%d/mcp" % httpd.server_port
+        return "http://127.0.0.1:%d/mcp" % httpd.server_address[1]
 
     def call(self, tool, session_id, arguments=None):
         return self.registry.get_entry("mcp__notch__" + tool).handler(arguments or {}, session_id=session_id)

@@ -7,10 +7,12 @@ developer account is needed.
 ## Everyday workflow
 
 1. **Branch and PR.** Run the relevant local checks, push, and open a PR against `main`.
-2. **Preview.** CI runs `scripts/check.sh` and attaches an artifact named
+2. **Preview.** CI runs the two halves of `scripts/check.sh` side by side, as the
+   jobs `Offline tests` and `App build`. `App build` attaches an artifact named
    `notch-companion-preview-pr-<PR>-…` (ZIP, `SHA256SUMS`, `release.json`) to the
    run for 7 days. The app is labeled **Preview**, is built from the PR's merge
-   revision, and can never be published as a release. Fix red checks before merging.
+   revision, and can never be published as a release. It can appear before the
+   tests finish. Fix red checks before merging.
 3. **Merge.** Merging an app-affecting change authorizes release publication; there
    is no extra approval step. Agents may merge only when the user authorizes
    merging that task.
@@ -20,15 +22,15 @@ developer account is needed.
 
 Repository rulesets require a pull request to change `main` (no approvals, so the
 maintainer merges their own PRs) and block force-pushes and deletion of `main`.
-Release tags `v*` can be created but never moved or deleted. Green checks can't be
-required, because the check's name includes the runner it lands on, so "review and
+Release tags `v*` can be created but never moved or deleted. Green checks aren't
+required by a ruleset yet, though the fixed job names now allow it, so "review and
 green checks before merging" stays a habit. Only the owner is a collaborator, PR
 creation is limited to collaborators, and external contributions are closed
 ([policy](../CONTRIBUTING.md)).
 
 ## Which merges release
 
-A release needs a green `main` check on the merge commit of a merged PR. A
+A release needs both jobs green on `main` for the merge commit of a merged PR. A
 direct push to `main` never releases. Only changes to these paths release:
 
 - `Sources/**`, `app/**`, `Package.swift`, `Package.resolved`, `LICENSE`
@@ -45,27 +47,24 @@ cover signed-in agent behavior, physical notch interaction or Gatekeeper on
 another Mac. Track those in [verification](verification.md), and keep the
 authenticated Mac mini off hosted jobs.
 
-## When GitHub cannot allocate an ARM runner
+## When GitHub cannot allocate a Mac
 
-CI prefers `macos-26` (Apple Silicon). Small Linux jobs pick the runner before
-each stage. If GitHub reports that an ARM job was never picked up (no runner
-assigned, no steps run, and the annotation *"The job was not acquired by Runner
-of type hosted even after multiple attempts"*), the `Recover runner allocation`
-workflow reruns that stage once on `macos-26-intel`. Recovery applies only to
+Sometimes GitHub never gives a job a `macos-26` runner and gives up after about 15
+minutes (no runner assigned, no steps run, and the annotation *"The job was not
+acquired by Runner of type hosted even after multiple attempts"*). The
+`Recover runner allocation` workflow then retries up to three times. It reruns just
+that job, or the whole run if both Mac jobs were affected or if keeping `App build`
+on `main` would keep an old version plan. Recovery applies only to
 `main` pushes, and to open collaborator PRs whose head hasn't changed.
 
 Anything else stays failed for you to investigate: a failed test, build or
-publish, a manual cancellation, an unknown error, or a second attempt. A check
-recovery cross-builds the same `arm64` app. A publish recovery reuses the
-already-checked artifact without rebuilding.
+publish, a manual cancellation or an unknown error, also when it happens beside an
+unallocated job. Recovery has `actions: write` only, checks out default-branch
+code, and never runs PR code or downloaded artifacts. If GitHub changes its error
+message, recovery stops instead of guessing.
 
-- **Intel tests plus an ARM cross-build aren't native ARM test coverage.** The
-  check name and `ci-runner.txt` show the test host. Look at them before merging.
-- To retry by hand, rerun the selector job too. Rerunning only the Mac job keeps
-  the old runner choice.
-- Recovery has `actions: write` only, checks out default-branch code, and never
-  runs PR code or downloaded artifacts. If GitHub changes its error message,
-  recovery stops instead of guessing.
+There is no Intel fallback. It was removed on 2026-12-26: 18 of its last 18 check
+runs failed or were cancelled, mostly at the 30-minute limit.
 
 ## Versions
 
@@ -95,7 +94,13 @@ upload a rebuild over a published ZIP.
 `scripts/ci-release.py` runs in three stages: `plan` (preview, release or
 nothing, plus the version), `package` (zips the already-checked app), and
 `publish` (eligible `main` releases only). `scripts/release.py` remains an
-optional manual tool.
+optional manual tool. `publish` runs on Linux: packaging verified the signature,
+resources and architecture on macOS, and the publisher checks the manifest and
+checksums of those same bytes.
+
+Both Mac jobs cache `.build` holding only the pinned dependency, saved before any
+app code compiles. The key covers the Xcode path, `Package.swift` and
+`Package.resolved`, so a changed Xcode or dependency starts fresh.
 
 Published tags and assets are permanent. A retry may complete the same release,
 but it never moves a tag or replaces different bytes. After each write the
@@ -105,6 +110,8 @@ and asset lists can lag a write; it never repeats the write while waiting.
 - **Publish failed after checks passed:** rerun only the failed publish job. It
   reuses the original artifact. Rerunning the whole workflow rebuilds the app,
   and the new bytes are refused if the release already has assets.
+- **Publish says the publication plan changed:** another release landed first.
+  Nothing was published, so rerun all jobs to plan a new version.
 - **Checks failed:** investigate, then rerun. Source fixes go through a new PR.
 - **Mismatched metadata or assets:** investigate and make a new release. Never
   force-push, or delete a published release.

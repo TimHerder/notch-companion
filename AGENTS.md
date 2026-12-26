@@ -51,7 +51,7 @@ disagree, establish which one is intended before treating the discrepancy as cor
 1. Work on a task branch; `main` takes reviewed merges only. Run checks for the
    changed behavior (see the runtime and build references). For app changes,
    finish with `scripts/build-app.sh` so the launchable bundle contains the
-   change. Documentation-only work needs link and content checks instead.
+   change (`--fast` is for iterating). Documentation-only work needs link and content checks instead.
 2. When behavior changes, update its contract. List the checks you ran in the PR
    description, naming the kind of evidence (protocol fixture, live native
    prompt, offscreen render, physical interaction). Update
@@ -65,7 +65,7 @@ disagree, establish which one is intended before treating the discrepancy as cor
    to the current task, and report its checks and Preview download.
 5. Merge only when the user authorizes merging this task, after reviewing the
    final diff and seeing the relevant checks pass. GitHub requires a PR for
-   `main` but can't require the checks, so confirm them yourself. An authorized merge of an app change also authorizes the
+   `main` but not green checks, so confirm them yourself. An authorized merge of an app change also authorizes the
    automatic release publication.
 6. Report the change, checks, commit, branch and PR, plus release status after
    a merge. After a rebuild, tell the user an idle Quit/reopen is needed unless

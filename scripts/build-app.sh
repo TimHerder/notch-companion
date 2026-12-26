@@ -1,5 +1,7 @@
 #!/bin/bash
 # Build only inside this repository. Never install or stop a running application.
+# --fast is for local iteration: an optimized debug build, which recompiles only
+# what an edit touches. Releases always use the whole-module release build.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,8 +21,17 @@ if [[ -n "${NOTCH_BUILD_ARCH:-}" ]]; then
     fi
     ARCH_FLAGS=(--arch arm64)
 fi
-xcrun swift build --configuration release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --product NotchCompanion
-BIN_PATH="$(xcrun swift build --configuration release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
+if [[ "${1:-}" == --fast ]]; then
+    # Its own folder, so -O doesn't rebuild the unoptimized products tests use.
+    BUILD_FLAGS=(--scratch-path "$PROJECT_ROOT/.build/fast" -Xswiftc -O)
+elif (($#)); then
+    echo "Usage: scripts/build-app.sh [--fast]" >&2
+    exit 2
+else
+    BUILD_FLAGS=(--configuration release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"})
+fi
+xcrun swift build "${BUILD_FLAGS[@]}" --product NotchCompanion
+BIN_PATH="$(xcrun swift build "${BUILD_FLAGS[@]}" --show-bin-path)"
 if [[ ! -x "$BIN_PATH/NotchCompanion" ]]; then
     echo "The Swift build did not produce NotchCompanion." >&2
     exit 1
