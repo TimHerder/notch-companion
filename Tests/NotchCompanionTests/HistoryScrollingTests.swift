@@ -4,8 +4,14 @@ import XCTest
 @testable import NotchCompanion
 
 final class HistoryScrollingTests: XCTestCase {
+    /// Outlasts the coordinator's 35 ms follow however busy the Mac is: this timer is set on the
+    /// same queue, after any follow already queued there has set its own, so it fires later.
     @MainActor private func settle() async {
-        try? await Task.sleep(for: .milliseconds(65))
+        await withCheckedContinuation { done in
+            DispatchQueue.main.async {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { done.resume() }
+            }
+        }
     }
 
     @MainActor private func installDriver(_ follow: HistoryScrollCoordinator, scroll: NSScrollView) {
