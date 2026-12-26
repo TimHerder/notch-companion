@@ -201,7 +201,7 @@ import XCTest
 
     func testAppModelStoresLimitsAcrossLaunchesAndRecordsTurnTokens() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-usage-tests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-usage-tests-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set(["codex": RuntimeRoute.defaultProfile(.codex, defaults: preferences),
                          "hermes": RuntimeRoute.defaultProfile(.hermes, defaults: preferences)], forKey: "runtime.configuredProfiles")

@@ -21,8 +21,8 @@ import XCTest
 
     override func setUp() async throws {
         _ = NSApplication.shared
-        suite = "NotchCompanionTests.keys.\(UUID().uuidString)"
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        suite = NSTemporaryDirectory() + "NotchCompanionTests.keys.\(UUID().uuidString)"
+        folder = URL(fileURLWithPath: suite)
         preferences = UserDefaults(suiteName: suite)!
         transport = Transport()
         model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)

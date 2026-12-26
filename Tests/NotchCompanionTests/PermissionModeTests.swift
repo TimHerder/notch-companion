@@ -51,7 +51,7 @@ import XCTest
 
     func testBusySessionRejectsChangeAndFullAccessAsksOnceBeforeApplyingOnSend() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-permission-tests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-permission-tests-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let transport = PermissionFixture()
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)
@@ -107,7 +107,7 @@ import XCTest
             XCTAssertEqual(ClaudeClient.catalog(rows, settings: ["effective": settings]).models.map(\.offersAuto), [false, false], "Turned off in the settings")
         }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-auto-tests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-auto-tests-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let transport = PermissionFixture()
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)

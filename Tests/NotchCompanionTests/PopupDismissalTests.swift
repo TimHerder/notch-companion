@@ -69,7 +69,7 @@ import XCTest
 
     func testActualModelContextAndRuntimeOverlaysDismissThroughAppKitEventMonitor() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notch-popup-\(UUID().uuidString)")
-        let suite = "notch-popup-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-popup-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false,
                              client: PopupTransport(), preferences: preferences)

@@ -42,7 +42,7 @@ import XCTest
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("goals-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         transport = GoalTransport()
-        suite = "goals-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "goals-\(UUID().uuidString)"
         preferences = UserDefaults(suiteName: suite)!
         model = AppModel(storageURL: storage, playsSounds: false, client: transport, preferences: preferences)
         await model.connect()

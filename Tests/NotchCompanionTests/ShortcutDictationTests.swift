@@ -71,9 +71,9 @@ private final class HeardLevel: @unchecked Sendable { var rms: Float = 0 }
     }
 
     func testShortcutsPersistAndAClearedOneStaysOff() {
-        let suite = "notch-shortcuts-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-shortcuts-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = URL(fileURLWithPath: suite)
         defer {
             preferences.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
@@ -176,9 +176,9 @@ private final class HeardLevel: @unchecked Sendable { var rms: Float = 0 }
     }
 
     func testDictationWaitsForAnInputMethodAndADeliberateReplacementWins() async throws {
-        let suite = "notch-ime-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ime-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = URL(fileURLWithPath: suite)
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false,
                              client: ShortcutTransport(), preferences: preferences)
         defer { model.shutdown(); preferences.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
@@ -223,9 +223,9 @@ private final class HeardLevel: @unchecked Sendable { var rms: Float = 0 }
     }
 
     func testSendWaitsForWordsHeldByAnInputMethod() async throws {
-        let suite = "notch-held-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-held-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = URL(fileURLWithPath: suite)
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false,
                              client: ShortcutTransport(), preferences: preferences)
         defer { model.shutdown(); preferences.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
@@ -252,9 +252,9 @@ private final class HeardLevel: @unchecked Sendable { var rms: Float = 0 }
 
     /// A model whose default harness is set up (or not), with one session already used.
     private func askModel(ready: Bool) async -> (AppModel, ShortcutTransport, () -> Void) {
-        let suite = "notch-ask-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ask-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = URL(fileURLWithPath: suite)
         if ready {
             preferences.set([RuntimeKind.hermes.rawValue: RuntimeRoute.defaultProfile(.hermes, defaults: preferences)],
                             forKey: "runtime.configuredProfiles")

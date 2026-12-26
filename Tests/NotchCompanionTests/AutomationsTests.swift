@@ -35,9 +35,9 @@ import XCTest
     }
 
     private func makeModel(folder: URL? = nil) -> (AppModel, URL) {
-        let suite = "notch-automations-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-automations-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        let store = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let store = folder ?? URL(fileURLWithPath: suite)
         let model = AppModel(storageURL: store.appendingPathComponent("sessions.json"), playsSounds: false, client: AutomationTransport(), preferences: defaults)
         model.sessions = [CompanionSession(id: "selected", title: "Selected")]
         cleanup.append {

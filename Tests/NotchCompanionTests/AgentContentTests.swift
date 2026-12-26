@@ -158,7 +158,7 @@ final class AgentContentTests: XCTestCase {
 
     @MainActor func testQuestionOnlyAnswerSurvivesCompletionAndReload() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-question-reload-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-question-reload-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let storage = folder.appendingPathComponent("sessions.json")
         let model = AppModel(storageURL: storage, playsSounds: false, client: ContentFixture(), preferences: preferences)

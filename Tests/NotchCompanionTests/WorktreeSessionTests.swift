@@ -30,7 +30,7 @@ import XCTest
     }
 
     private func makeModel() -> (AppModel, WorktreeTransport) {
-        let suite = "notch-worktree-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-worktree-\(UUID().uuidString)"
         suites.append(suite)
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set([RuntimeKind.codex.rawValue: RuntimeRoute.defaultProfile(.codex, defaults: preferences)], forKey: "runtime.configuredProfiles")

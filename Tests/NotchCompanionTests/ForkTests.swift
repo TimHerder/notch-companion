@@ -36,7 +36,7 @@ import XCTest
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("fork-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         transport = ForkTransport()
-        suite = "fork-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "fork-\(UUID().uuidString)"
         preferences = UserDefaults(suiteName: suite)!
         model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)
         await model.connect()

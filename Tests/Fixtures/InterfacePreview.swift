@@ -15,7 +15,7 @@ import ImageIO
     @MainActor static func fullBodySmoke() throws {
         NSApp.setActivationPolicy(.accessory)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("notch-body-\(UUID().uuidString)")
-        let suite = "notch-body-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-body-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         defer {
             try? FileManager.default.removeItem(at: temporary)
@@ -55,7 +55,7 @@ import ImageIO
         NSApp.setActivationPolicy(.accessory)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("notch-dropdown-preview-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let suite = "notch-ui-fixture-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ui-fixture-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set(Dictionary(uniqueKeysWithValues: [RuntimeKind.hermes, .codex, .pi].map {
             ($0.rawValue, RuntimeRoute.defaultProfile($0, defaults: preferences))
@@ -90,7 +90,7 @@ import ImageIO
         SoundPlayer.shared.enabled = false
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("notch-island-smoke-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let suite = "notch-island-smoke-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-island-smoke-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         let model = AppModel(storageURL: temporary.appendingPathComponent("sessions.json"), playsSounds: false,
@@ -1332,7 +1332,7 @@ import ImageIO
         let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("notch-ui-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let suite = "notch-ui-fixture-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ui-fixture-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set(Dictionary(uniqueKeysWithValues: [RuntimeKind.hermes, .codex, .pi].map {
             ($0.rawValue, RuntimeRoute.defaultProfile($0, defaults: preferences))
@@ -2079,7 +2079,7 @@ import ImageIO
         try render(UnifiedNotchView(model: model), size: compact, name: "compact-runtime-draft", output: output)
         try render(FullSessionView(model: model), size: full, name: "full-runtime-draft", output: output)
         // The longest harness name, selected, is the tightest row in the menu.
-        let menuSuite = "notch-harness-menu-\(UUID().uuidString)"
+        let menuSuite = NSTemporaryDirectory() + "notch-harness-menu-\(UUID().uuidString)"
         let menuPreferences = UserDefaults(suiteName: menuSuite)!
         menuPreferences.set(Dictionary(uniqueKeysWithValues: [RuntimeKind.hermes, .codex, .pi, .deepseek].map {
             ($0.rawValue, RuntimeRoute.defaultProfile($0, defaults: menuPreferences))
@@ -2115,7 +2115,7 @@ import ImageIO
             .frame(width: 296, height: 260).border(Color.red.opacity(0.6), width: 0.5).padding(20)
             .background(CompanionStyle.background).foregroundStyle(CompanionStyle.text).environment(\.colorScheme, .dark),
             size: NSSize(width: 336, height: 300), name: "draft-harness-menu-narrow", output: output)
-        let emptySuite = "notch-empty-harness-\(UUID().uuidString)"
+        let emptySuite = NSTemporaryDirectory() + "notch-empty-harness-\(UUID().uuidString)"
         let emptyPreferences = UserDefaults(suiteName: emptySuite)!
         let emptyModel = AppModel(storageURL: temporary.appendingPathComponent("empty-sessions.json"), playsSounds: false,
                                   client: PreviewTransport(), preferences: emptyPreferences)

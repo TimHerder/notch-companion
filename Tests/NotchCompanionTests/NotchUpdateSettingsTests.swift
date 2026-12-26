@@ -4,9 +4,9 @@ import XCTest
 @MainActor final class NotchUpdateSettingsTests: XCTestCase {
     func testCombinedPreferenceMigratesWithoutChangingAppearanceOnLayoutChange() {
         for legacy in [nil, "shoulder", "mascot", "unknown"] as [String?] {
-            let suite = "notch-update-settings-\(UUID().uuidString)"
+            let suite = NSTemporaryDirectory() + "notch-update-settings-\(UUID().uuidString)"
             let preferences = UserDefaults(suiteName: suite)!
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            let folder = URL(fileURLWithPath: suite)
             defer {
                 preferences.removePersistentDomain(forName: suite)
                 try? FileManager.default.removeItem(at: folder)
@@ -32,9 +32,9 @@ import XCTest
     }
 
     func testAllFourCombinationsPersistAndPopupAnswersUseAvailableWidth() throws {
-        let suite = "notch-update-settings-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-update-settings-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = URL(fileURLWithPath: suite)
         defer {
             preferences.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)

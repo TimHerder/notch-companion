@@ -266,7 +266,7 @@ import XCTest
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
         try Data(#"{"agents":{"list":[{"id":"native","default":true,"workspace":"/native/project"}]}}"#.utf8)
             .write(to: profile.appendingPathComponent("openclaw.json"))
-        let suite = "notch-multi-default-" + UUID().uuidString
+        let suite = NSTemporaryDirectory() + "notch-multi-default-" + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set("openclaw", forKey: "runtime.default")
         preferences.set(profile.path, forKey: RuntimeLocation.openclawProfile.rawValue)
@@ -381,7 +381,7 @@ import XCTest
 
     func testAFailedConnectionKeepsTheToolsOfASessionStillConnecting() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "multi-runtime-\(UUID().uuidString)", preferences = UserDefaults(suiteName: suite)!
+        let suite = NSTemporaryDirectory() + "multi-runtime-\(UUID().uuidString)", preferences = UserDefaults(suiteName: suite)!
         preferences.set([RuntimeKind.codex.rawValue: RuntimeRoute.defaultProfile(.codex, defaults: preferences)], forKey: "runtime.configuredProfiles")
         let slow = MultiRuntimeFixture(), broken = MultiRuntimeFixture()
         var connected: CheckedContinuation<Void, Never>?

@@ -18,7 +18,7 @@ private struct ComposerFixture: View {
     func testStartedSessionBarWithEveryControlFitsTheCompactColumnInEveryDesign() throws {
         let savedTheme = PanelTheme.current
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("composer-bar-\(UUID().uuidString)")
-        let suite = "composer-bar-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "composer-bar-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, preferences: preferences)
         defer {

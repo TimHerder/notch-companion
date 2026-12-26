@@ -79,7 +79,7 @@ import XCTest
     }
 
     private func preferences(ready: [RuntimeKind] = [.codex, .pi]) -> UserDefaults {
-        let suite = "notch-delegation-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-delegation-\(UUID().uuidString)"
         suites.append(suite)
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set(Dictionary(uniqueKeysWithValues: ready.map { ($0.rawValue, RuntimeRoute.defaultProfile($0, defaults: preferences)) }),
