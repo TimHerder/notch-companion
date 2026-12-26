@@ -19,12 +19,12 @@ final class TranscriptPerformanceTests: XCTestCase {
     @MainActor private func fixture() -> (model: AppModel, storage: URL) {
         let name = "NotchCompanionTests.performance.\(UUID().uuidString)"
         let storage = FileManager.default.temporaryDirectory.appendingPathComponent(name).appendingPathComponent("sessions.json")
-        return (AppModel(storageURL: storage, playsSounds: false, client: Transport(), preferences: UserDefaults(suiteName: name)!), storage)
+        return (AppModel(storageURL: storage, playsSounds: false, client: Transport(), preferences: UserDefaults(suiteName: storage.deletingLastPathComponent().path)!), storage)
     }
 
     @MainActor private func cleanUp(_ model: AppModel, _ storage: URL) {
         model.shutdown()
-        UserDefaults().removePersistentDomain(forName: storage.deletingLastPathComponent().lastPathComponent)
+        UserDefaults().removePersistentDomain(forName: storage.deletingLastPathComponent().path)
         try? FileManager.default.removeItem(at: storage.deletingLastPathComponent())
     }
 

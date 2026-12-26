@@ -318,9 +318,9 @@ final class LivingIslandTests: XCTestCase {
     }
 
     @MainActor func testWelcomeOpensOnceAndEndsWithHello() {
-        let suite = "notch-living-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-living-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite)/sessions.json")
+        let file = URL(fileURLWithPath: "\(suite)/sessions.json")
         let model = AppModel(storageURL: file, playsSounds: false, client: RecordingTransport(), preferences: preferences)
         let original = model.statusEffects
         defer {

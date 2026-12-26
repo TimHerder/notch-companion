@@ -208,7 +208,9 @@ checks are explicitly skipped; a skip is not a native compatibility pass.
 
 Swift tests run in parallel, each in its own process, up to six at a time. So a
 test must not share anything outside its process: use UUID names for files,
-pasteboards and `UserDefaults` suites, and port 0 for servers. The few classes that
+pasteboards and `UserDefaults` suites, and port 0 for servers. Name a suite by a
+path in `NSTemporaryDirectory()`: a plain name leaves a file in
+`~/Library/Preferences` for good, even after `removePersistentDomain`. The few classes that
 write to `UserDefaults.standard` are listed in `check.sh` and run separately; add a
 new one there. Leave deadlines at a second or more, because CI has three cores.
 

@@ -43,7 +43,7 @@ import SwiftUI
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("composer-flow-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         transport = ComposerFlowTransport()
-        suite = "composer-flow-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "composer-flow-\(UUID().uuidString)"
         preferences = UserDefaults(suiteName: suite)!
         model = AppModel(storageURL: storage, playsSounds: false, client: transport, preferences: preferences)
         await model.connect()

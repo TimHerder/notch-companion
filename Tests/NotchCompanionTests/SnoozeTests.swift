@@ -4,9 +4,9 @@ import XCTest
 @MainActor final class SnoozeTests: XCTestCase {
     /// A private defaults suite and file; status effects on so announcements are observable.
     private func makeModel(_ sessions: [CompanionSession]) -> AppModel {
-        let suite = "notch-snooze-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-snooze-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite)/sessions.json")
+        let file = URL(fileURLWithPath: "\(suite)/sessions.json")
         let model = AppModel(storageURL: file, playsSounds: false, client: SnoozeTransport(), preferences: defaults)
         let effects = model.statusEffects
         model.statusEffects = true
@@ -70,7 +70,7 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("sessions.json")
         try JSONEncoder().encode([later, due]).write(to: file)
-        let suite = "notch-snooze-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-snooze-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(storageURL: file, playsSounds: false, client: SnoozeTransport(), preferences: defaults)
@@ -101,7 +101,7 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("sessions.json")
         try JSONEncoder().encode([unconfirmed, unverified, quiet]).write(to: file)
-        let suite = "notch-snooze-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-snooze-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(storageURL: file, playsSounds: false, client: SnoozeTransport(), preferences: defaults)

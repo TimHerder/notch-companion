@@ -447,7 +447,7 @@ final class SessionManagementTests: XCTestCase {
     /// A private defaults suite, so the archive setting never leaks between tests.
     private func dormancyFixture(_ sessions: [CompanionSession]) -> (AppModel, ManagementTransport, URL, UserDefaults) {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("notch-dormancy-\(UUID().uuidString)/sessions.json")
-        let suite = "notch-dormancy-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-dormancy-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         let transport = ManagementTransport()
         let model = AppModel(storageURL: file, playsSounds: false, client: transport, preferences: defaults)

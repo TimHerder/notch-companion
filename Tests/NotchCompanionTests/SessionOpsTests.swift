@@ -43,7 +43,7 @@ import XCTest
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("session-ops-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         transport = SessionOpsTransport()
-        suite = "session-ops-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "session-ops-\(UUID().uuidString)"
         preferences = UserDefaults(suiteName: suite)!
         model = AppModel(storageURL: storage, playsSounds: false, client: transport, preferences: preferences)
         await model.connect()

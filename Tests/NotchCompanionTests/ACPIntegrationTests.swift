@@ -193,7 +193,7 @@ final class ACPIntegrationTests: XCTestCase {
         let executable = root.appendingPathComponent("cursor-agent")
         try FileManager.default.copyItem(at: source, to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let suite = "cursor-plan-" + UUID().uuidString
+        let suite = NSTemporaryDirectory() + "cursor-plan-" + UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
         let storage = root.appendingPathComponent("sessions.json")

@@ -18,7 +18,7 @@ import XCTest
 
 private final class RuntimeSettingsFixture {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notch-settings-\(UUID().uuidString)")
-    let suite = "notch-runtime-settings-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "notch-runtime-settings-\(UUID().uuidString)"
     let defaults: UserDefaults
     var storage: URL { folder.appendingPathComponent("sessions.json") }
     init() throws {

@@ -422,9 +422,9 @@ final class MascotStageTests: XCTestCase {
     }
 
     @MainActor func testMascotCharacterDefaultsToMoteAndPersists() {
-        let suite = "notch-mascot-character-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-mascot-character-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = URL(fileURLWithPath: suite)
         defer {
             preferences.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)

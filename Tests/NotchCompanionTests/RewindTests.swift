@@ -32,7 +32,7 @@ import XCTest
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("rewind-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         transport = RewindTransport()
-        suite = "rewind-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "rewind-\(UUID().uuidString)"
         preferences = UserDefaults(suiteName: suite)!
         model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)
         await model.connect()

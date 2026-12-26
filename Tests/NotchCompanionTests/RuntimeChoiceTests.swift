@@ -19,7 +19,7 @@ import XCTest
 @MainActor final class RuntimeChoiceTests: XCTestCase {
     func testSetupChecksFilterPickerPersistReadinessAndRouteTheSelectedDraft() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-ready-choice-\(UUID().uuidString)")
-        let suite = "notch-ready-choice-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ready-choice-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let hermes = RuntimeChoiceFixture(), codex = RuntimeChoiceFixture(), missing = RuntimeChoiceFixture()
         missing.connectError = AppError("Installation unavailable")
@@ -80,7 +80,7 @@ import XCTest
 
     func testProfileChangesAndFailedChecksRemoveReadinessWithoutRetargetingHistory() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-ready-profile-\(UUID().uuidString)")
-        let suite = "notch-ready-profile-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ready-profile-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let transport = RuntimeChoiceFixture()
         let model = AppModel(storageURL: directory.appendingPathComponent("sessions.json"), playsSounds: false,
@@ -107,7 +107,7 @@ import XCTest
 
     func testUpgradeKeepsOnlySuccessfulCurrentProfilesAndDoesNotDiscoverInstallations() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("notch-ready-upgrade-\(UUID().uuidString)")
-        let suite = "notch-ready-upgrade-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-ready-upgrade-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let file = directory.appendingPathComponent("sessions.json")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

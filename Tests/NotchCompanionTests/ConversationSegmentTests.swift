@@ -11,7 +11,7 @@ import XCTest
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        suite = "notch-segments-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "notch-segments-\(UUID().uuidString)"
         transport = SegmentTransport()
         model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false,
                          client: transport, preferences: UserDefaults(suiteName: suite)!)

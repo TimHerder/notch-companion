@@ -52,7 +52,7 @@ import XCTest
         }
         let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/notch-delegation-live-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let suite = "notch-delegation-live-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-delegation-live-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         preferences.set(Dictionary(uniqueKeysWithValues: [RuntimeKind.claude, .codex].map { ($0.rawValue, RuntimeRoute.defaultProfile($0, defaults: preferences)) }),
                         forKey: "runtime.configuredProfiles")

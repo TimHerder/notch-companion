@@ -16,8 +16,8 @@ import XCTest
     private var model: AppModel!
 
     override func setUp() async throws {
-        suite = "NotchCompanionTests.awake.\(UUID().uuidString)"
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        suite = NSTemporaryDirectory() + "NotchCompanionTests.awake.\(UUID().uuidString)"
+        folder = URL(fileURLWithPath: suite)
         preferences = UserDefaults(suiteName: suite)!
         model = make()
     }

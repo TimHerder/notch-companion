@@ -45,7 +45,7 @@ import XCTest
 
     func testStagingAttachesThePictureWithoutSendingAndRemovalDeletesIt() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-snapshot-tests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-snapshot-tests-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let transport = SnapShotFixture()
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)
@@ -84,7 +84,7 @@ import XCTest
 
     func testPasteStagesPicturesLongTextAndFilesButTypesOrdinaryText() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-paste-tests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-paste-tests-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let transport = SnapShotFixture()
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)

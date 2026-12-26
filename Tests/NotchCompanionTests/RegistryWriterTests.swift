@@ -203,7 +203,7 @@ final class RegistryWriterTests: XCTestCase {
         let second = RegistryWriter(url: url)
         let view = try XCTUnwrap(second.load())
         XCTAssertNotNil(view.refusal)
-        let suite = "NotchCompanionTests.registry.\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "NotchCompanionTests.registry.\(UUID().uuidString)"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
         let model = AppModel(storageURL: url, playsSounds: false, client: SilentTransport(), preferences: preferences)
@@ -300,7 +300,7 @@ final class RegistryWriterTests: XCTestCase {
     }
 
     @MainActor func testAppKeepsAnUnreadableRegistryAndReportsOneUnreadableSession() throws {
-        let suite = "NotchCompanionTests.registry.\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "NotchCompanionTests.registry.\(UUID().uuidString)"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
         try RegistryWriter(url: url).write([session("a"), session("b")])

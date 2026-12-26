@@ -49,7 +49,7 @@ struct SendComposerFixture: View {
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("send-feedback-\(UUID().uuidString)")
         transport = SendFeedbackTransport()
-        preferenceSuite = "send-feedback-\(UUID().uuidString)"
+        preferenceSuite = NSTemporaryDirectory() + "send-feedback-\(UUID().uuidString)"
         preferences = UserDefaults(suiteName: preferenceSuite)!
         preferences.set([RuntimeKind.hermes.rawValue: RuntimeRoute.defaultProfile(.hermes, defaults: preferences)],
                         forKey: "runtime.configuredProfiles")

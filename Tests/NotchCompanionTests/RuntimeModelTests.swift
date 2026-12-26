@@ -277,7 +277,7 @@ import XCTest
 
     func testSelectionPersistsIsSessionScopedAndAppliesBeforeSend() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "notch-model-tests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-model-tests-\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         let transport = ModelFixture()
         let model = AppModel(storageURL: folder.appendingPathComponent("sessions.json"), playsSounds: false, client: transport, preferences: preferences)

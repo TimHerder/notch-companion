@@ -230,7 +230,7 @@ import XCTest
     }
 
     private func makeModel(session: CompanionSession) -> AppModel {
-        let suite = "notch-git-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-git-\(UUID().uuidString)"
         suites.append(suite)
         let model = AppModel(storageURL: temporary("store").appendingPathComponent("sessions.json"), playsSounds: false,
                              client: IdleTransport(), preferences: UserDefaults(suiteName: suite)!)

@@ -4,10 +4,10 @@ import XCTest
 /// Pin, Undo, Mark as unread and the extra snooze choices.
 @MainActor final class SessionListTests: XCTestCase {
     private func makeModel(_ sessions: [CompanionSession], rateLimits: [String: [RuntimeRateLimit]] = [:]) -> AppModel {
-        let suite = "notch-session-list-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "notch-session-list-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.set(try? JSONEncoder().encode(rateLimits), forKey: "usage.rateLimits")
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite)/sessions.json")
+        let file = URL(fileURLWithPath: "\(suite)/sessions.json")
         let model = AppModel(storageURL: file, playsSounds: false, client: ListTransport(), preferences: defaults)
         model.sessions = sessions + [CompanionSession(id: "selected", title: "Selected", workspacePath: "/tmp/app")]
         model.currentID = "selected"
